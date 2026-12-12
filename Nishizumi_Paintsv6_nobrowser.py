@@ -2758,6 +2758,7 @@ class SessionDriverSnapshot:
     current_driver_text: str = ""
     last_driver_swap_text: str = "-"
     last_refresh_text: str = "-"
+    is_career_ai: bool = False
 
 def session_target_key_from_download_id(download_id: DownloadId) -> tuple[str, int, str]:
     return ("team" if download_id.is_team_paint else "user", int(download_id.user_id), download_id.directory.lower())
@@ -2769,39 +2770,88 @@ def _session_driver_sort_number(number: str) -> tuple[int, str]:
     text = str(number or '').strip()
     return (1, text.lower() or "zzzz")
 
-def _session_status_meta(status_code: str) -> tuple[str, str]:
-    mapping = {
-        "override": ("*", "Override"),
-        "queued": ("…", "Queued"),
-        "downloading": ("↓", "Downloading"),
-        "downloaded": ("✓", "Downloaded"),
-        "team_paint": ("✓", "Team paint"),
-        "driver_paint": ("↳", "Driver paint"),
-        "replay": ("▶", "Replay pack"),
-        "fallback": ("↺", "Random"),
-        "fallback_local": ("↺", "Random local"),
-        "fallback_online": ("↺", "Random online"),
-        "iracing_default": ("○", "iRacing default"),
-        "missing": ("✕", "Missing"),
-        "skipped": ("○", "Skipped"),
-    }
-    return mapping.get(status_code, ("?", status_code.title()))
-
-FIELD_STATUS_DONE_CODES = frozenset(
-    {
-        "override",
-        "downloaded",
-        "team_paint",
-        "driver_paint",
-        "replay",
-        "fallback",
-        "fallback_local",
-        "fallback_online",
-        "iracing_default",
-        "missing",
-        "skipped",
-    }
+# Every Session-tab status in one place: the cell icon and label, the row colour and
+# the order used for the row status, sorting and the summary line. A code missing
+# from one of these used to render as "?", sort last or keep "Files x/y" short.
+# "override" is the internal name of a fixed paint set on the Session tab.
+SESSION_STATUS_META: dict[str, tuple[str, str]] = {
+    "override": ("◆", "Fixed"),
+    "career_kept_collection": ("★", "Kept · collection"),
+    "career_kept_random": ("★", "Kept · random"),
+    "queued": ("…", "Queued"),
+    "downloading": ("↓", "Downloading"),
+    "downloaded": ("✓", "Downloaded"),
+    "team_paint": ("✓", "Team paint"),
+    "driver_paint": ("↳", "Driver paint"),
+    "replay": ("▶", "Replay pack"),
+    "collection": ("▣", "Collection"),
+    "fallback": ("↺", "Random"),
+    "fallback_local": ("↺", "Random local"),
+    "fallback_online": ("↺", "Random online"),
+    "iracing_default": ("○", "iRacing default"),
+    "missing": ("✕", "Missing"),
+    "skipped": ("○", "Skipped"),
+}
+SESSION_STATUS_COLORS: dict[str, str] = {
+    "queued": "#6a6a6a",
+    "downloading": "#0b63b6",
+    "downloaded": "#176d2b",
+    "team_paint": "#176d2b",
+    # The driver's own Trading Paints paint, so the same green as Downloaded.
+    "driver_paint": "#176d2b",
+    "override": "#ad1457",
+    "career_kept_collection": "#6d4c41",
+    "career_kept_random": "#6d4c41",
+    "replay": "#455a64",
+    "collection": "#00796b",
+    "fallback": "#a06a00",
+    "fallback_local": "#a06a00",
+    "fallback_online": "#7a3fb0",
+    "iracing_default": "#555555",
+    "missing": "#9a2020",
+    "skipped": "#555555",
+}
+SESSION_STATUS_ORDER: tuple[str, ...] = (
+    "downloading",
+    "override",
+    "career_kept_collection",
+    "career_kept_random",
+    "team_paint",
+    "driver_paint",
+    "downloaded",
+    "replay",
+    "collection",
+    "fallback_online",
+    "fallback_local",
+    "fallback",
+    "iracing_default",
+    "missing",
+    "skipped",
+    "queued",
 )
+# The one-line colour legend under the Session tab driver list.
+SESSION_STATUS_LEGEND: tuple[tuple[str, str], ...] = (
+    ("downloaded", "✓ Trading Paints"),
+    ("override", "◆ Fixed"),
+    ("career_kept_random", "★ Kept (career)"),
+    ("collection", "▣ Collection"),
+    ("fallback_online", "↺ Random online"),
+    ("fallback_local", "↺ Random local"),
+    ("replay", "▶ Replay pack"),
+    ("downloading", "↓ Downloading"),
+    ("missing", "✕ Missing"),
+    ("iracing_default", "○ iRacing's default paint"),
+)
+CAREER_KEPT_STATUS_BY_SOURCE: dict[str, str] = {
+    "career_collection": "career_kept_collection",
+    "career_random": "career_kept_random",
+}
+FIELD_STATUS_ACTIVE_CODES = frozenset({"queued", "downloading"})
+
+def _session_status_meta(status_code: str) -> tuple[str, str]:
+    return SESSION_STATUS_META.get(status_code, ("?", str(status_code).title()))
+
+FIELD_STATUS_DONE_CODES = frozenset(code for code in SESSION_STATUS_META if code not in FIELD_STATUS_ACTIVE_CODES)
 FIELD_STATUS_WITHOUT_LIVERY_CODES = frozenset({"missing", "iracing_default", "skipped", ""})
 
 
@@ -2858,7 +2908,7 @@ def session_processing_active(rows: Iterable[SessionDriverSnapshot]) -> bool:
     """True while any asset of the current session is queued or downloading."""
     for row in rows:
         for code in (row.status_code, row.car_status_code, row.suit_status_code, row.helmet_status_code):
-            if str(code) in {"queued", "downloading"}:
+            if str(code) in FIELD_STATUS_ACTIVE_CODES:
                 return True
     return False
 
@@ -2900,6 +2950,8 @@ def _session_asset_reason_text(session: "Session", user: "SessionUser", slot: st
         if code in {"fallback", "fallback_local", "fallback_online"}:
             mode = _session_status_meta(code)[1].lower()
             return f"{team_label} and driver {driver_label} have no {slot_label}; using {mode}."
+        if code == "collection":
+            return f"{team_label} and driver {driver_label} have no {slot_label}; using a paint from your collections."
         if code == "iracing_default":
             return f"{team_label} and driver {driver_label} have no {slot_label}; random is disabled for team events, so iRacing default stays."
         if code == "missing":
@@ -2910,10 +2962,18 @@ def _session_asset_reason_text(session: "Session", user: "SessionUser", slot: st
         if code in {"fallback", "fallback_local", "fallback_online"}:
             mode = _session_status_meta(code)[1].lower()
             return f"Driver {driver_label} has no {slot_label}; using {mode}."
+        if code == "collection":
+            return f"Driver {driver_label} has no {slot_label}; using a paint from your collections."
         if code == "missing":
             return f"Driver {driver_label} {slot_label}: no paint applied yet."
     if code == "override":
-        return f"{slot_label.title()}: fixed override applied from the Session tab."
+        return f"{slot_label.title()}: fixed paint set on the Session tab. It is used every time; Forget removes it."
+    if code in {"career_kept_collection", "career_kept_random"}:
+        picked = "from a collection" if code == "career_kept_collection" else "as a random paint"
+        return (
+            f"{slot_label.title()}: kept from an earlier race of this career (first picked {picked}). "
+            "Use Random or Assign to change it, or Forget to pick a new one next race."
+        )
     if code == "queued":
         return f"{slot_label.title()}: queued for session processing."
     if code == "downloading":
@@ -2959,7 +3019,7 @@ def _session_overall_status_code(asset_statuses: dict[str, str]) -> str:
     if car_code not in {"queued", "missing", "skipped"}:
         return car_code
     seen_codes = {str(code or "missing") for code in asset_statuses.values()}
-    for preferred in ("downloading", "override", "replay", "team_paint", "driver_paint", "fallback_online", "fallback_local", "fallback", "downloaded", "iracing_default", "missing", "skipped", "queued"):
+    for preferred in SESSION_STATUS_ORDER:
         if preferred in seen_codes:
             return preferred
     return car_code or "queued"
@@ -3019,6 +3079,7 @@ def build_session_driver_rows(
                 current_driver_text=current_driver_text,
                 last_driver_swap_text=str(diagnostics.get("last_driver_swap") or "-"),
                 last_refresh_text=str(diagnostics.get("last_refresh") or "-"),
+                is_career_ai=session_user_is_career_ai(user),
             )
         )
     rows.sort(key=lambda row: (_session_driver_sort_number(row.number), row.display_name.lower(), row.directory.lower(), row.target_id))
@@ -3163,15 +3224,19 @@ def _apply_saved_file_statuses(
     session: Session | None,
     status_by_key: dict[tuple[str, int, str], dict[str, str]],
     saved_items: list[SavedFile],
-    status_code: str,
+    status_code: "str | Callable[[SavedFile], str | None]",
 ) -> None:
+    """Set the slot status of each file; a callable gives a code per file, None skips the file."""
     for item in saved_items:
-        key = _session_status_key_for_download_id(session, item.download_id)
-        asset_statuses = _session_normalize_asset_statuses(status_by_key.get(key, "missing"), default_code="missing")
         slot = _session_asset_slot_for_paint_type(item.download_id.paint_type)
         if slot is None:
             continue
-        asset_statuses[slot] = str(status_code or "downloaded")
+        code = status_code(item) if callable(status_code) else status_code
+        if callable(status_code) and code is None:
+            continue
+        key = _session_status_key_for_download_id(session, item.download_id)
+        asset_statuses = _session_normalize_asset_statuses(status_by_key.get(key, "missing"), default_code="missing")
+        asset_statuses[slot] = str(code or "downloaded")
         status_by_key[key] = asset_statuses
 
 
@@ -3381,9 +3446,57 @@ def _saved_file_is_team_driver_personal_fallback(item: SavedFile) -> bool:
     source = str(getattr(item.download_id, "tp_source", "") or "").strip().lower()
     return source in {"team_driver_fallback", "team_driver_preload"}
 
+SESSION_LOCAL_RANDOM_SOURCES = frozenset({"random_pool", "fallback_local", "local_random_pool", "local_ai_roster"})
+SESSION_ONLINE_RANDOM_SOURCES = frozenset({"fallback_online", "showroom", "showroom_direct", "public_showroom", "online"})
+
+def _saved_file_tp_source(item: SavedFile) -> str:
+    return str(getattr(item.download_id, "tp_source", "") or "").strip().lower()
+
+def _session_pick_status_code(item: SavedFile) -> str | None:
+    """Collection or random status from what the file is, or None when its source does not say."""
+    source = _saved_file_tp_source(item)
+    if source in TP_COLLECTION_SAVED_SOURCES:
+        return "collection"
+    if source in SESSION_LOCAL_RANDOM_SOURCES:
+        return "fallback_local"
+    if source in SESSION_ONLINE_RANDOM_SOURCES:
+        return "fallback_online"
+    if source in {"career_random", "random"}:
+        scheme_id = str(getattr(item.download_id, "tp_scheme_id", "") or "").strip()
+        source_type = _random_paint_source_type("", scheme_id, scheme_id)
+        if source_type == "local":
+            return "fallback_local"
+        if source_type == "online":
+            return "fallback_online"
+    return None
+
+def _session_preserved_status_code(item: SavedFile) -> str | None:
+    """Fixed or kept status of a preserved file; None for protected files that are no fixed paint."""
+    source = _saved_file_tp_source(item)
+    if not source:
+        return None
+    return CAREER_KEPT_STATUS_BY_SOURCE.get(source, "override")
+
+def _session_fallback_status_code(item: SavedFile, fallback_mode: str = "local") -> str:
+    code = _session_pick_status_code(item)
+    if code is not None:
+        return code
+    return "fallback_online" if str(fallback_mode or "local").strip().lower() == "online" else "fallback_local"
+
+def _session_unpreserved_status_code(item: SavedFile) -> str:
+    """Status of a file that is no longer a fixed paint: what it was picked as, else a Trading Paints paint."""
+    code = _session_pick_status_code(item)
+    if code is not None:
+        return code
+    if not _saved_file_is_team_driver_personal_fallback(item) and bool(item.download_id.is_team_paint):
+        return "team_paint"
+    return "driver_paint"
+
 def _session_server_saved_status_code(item: SavedFile, replay_mode: bool) -> str:
     if bool(getattr(item.download_id, "preserve_on_cleanup", False)):
-        return "override"
+        preserved_code = _session_preserved_status_code(item)
+        if preserved_code is not None:
+            return preserved_code
     if replay_mode:
         return "replay"
     if _saved_file_is_team_driver_personal_fallback(item):
@@ -3404,8 +3517,9 @@ def build_session_final_statuses(
 ) -> dict[tuple[str, int, str], dict[str, str]]:
     wanted_slots_by_key: dict[tuple[str, int, str], set[str]] = {}
     server_slots_by_key: dict[tuple[str, int, str], dict[str, str]] = {}
-    fallback_slots_by_key: dict[tuple[str, int, str], set[str]] = {}
-    override_slots_by_key: dict[tuple[str, int, str], set[str]] = {}
+    fallback_slots_by_key: dict[tuple[str, int, str], dict[str, str]] = {}
+    override_slots_by_key: dict[tuple[str, int, str], dict[str, str]] = {}
+    normalized_fallback_mode = str(fallback_mode or "local").strip().lower()
     for item in wanted_items:
         slot = _session_asset_slot_for_paint_type(item.download_id.paint_type)
         if slot is not None:
@@ -3414,8 +3528,9 @@ def build_session_final_statuses(
         slot = _session_asset_slot_for_paint_type(item.download_id.paint_type)
         if slot is not None:
             key = _session_status_key_for_download_id(session, item.download_id)
-            if bool(getattr(item.download_id, "preserve_on_cleanup", False)):
-                override_slots_by_key.setdefault(key, set()).add(slot)
+            preserved_code = _session_preserved_status_code(item) if bool(getattr(item.download_id, "preserve_on_cleanup", False)) else None
+            if preserved_code is not None:
+                override_slots_by_key.setdefault(key, {})[slot] = preserved_code
             else:
                 slot_codes = server_slots_by_key.setdefault(key, {})
                 slot_codes[slot] = _session_server_saved_status_code(item, replay_mode)
@@ -3423,12 +3538,11 @@ def build_session_final_statuses(
         slot = _session_asset_slot_for_paint_type(item.download_id.paint_type)
         if slot is not None:
             key = _session_status_key_for_download_id(session, item.download_id)
-            if bool(getattr(item.download_id, "preserve_on_cleanup", False)):
-                override_slots_by_key.setdefault(key, set()).add(slot)
+            preserved_code = _session_preserved_status_code(item) if bool(getattr(item.download_id, "preserve_on_cleanup", False)) else None
+            if preserved_code is not None:
+                override_slots_by_key.setdefault(key, {})[slot] = preserved_code
             else:
-                fallback_slots_by_key.setdefault(key, set()).add(slot)
-    normalized_fallback_mode = str(fallback_mode or "local").strip().lower()
-    fallback_code = "fallback_online" if normalized_fallback_mode == "online" else "fallback_local"
+                fallback_slots_by_key.setdefault(key, {})[slot] = _session_fallback_status_code(item, normalized_fallback_mode)
     statuses: dict[tuple[str, int, str], dict[str, str]] = {}
     for user in session.users:
         key = user.effective_target_key()
@@ -3442,10 +3556,10 @@ def build_session_final_statuses(
             asset_statuses[slot] = "missing"
         for slot, code in server_slots_by_key.get(key, {}).items():
             asset_statuses[slot] = code
-        for slot in fallback_slots_by_key.get(key, set()):
-            asset_statuses[slot] = fallback_code
-        for slot in override_slots_by_key.get(key, set()):
-            asset_statuses[slot] = "override"
+        for slot, code in fallback_slots_by_key.get(key, {}).items():
+            asset_statuses[slot] = code
+        for slot, code in override_slots_by_key.get(key, {}).items():
+            asset_statuses[slot] = code
         if disable_random_in_team_events and session_user_uses_team_target(user):
             for slot in _SESSION_ASSET_SLOTS:
                 if asset_statuses.get(slot) == "missing":
@@ -8146,7 +8260,9 @@ def _copy_source_file_to_saved_targets(source_path: Path | None, session_id: Ses
             destination.parent.mkdir(parents=True, exist_ok=True)
             temp_destination.unlink(missing_ok=True)
             shutil.copy2(source_path, temp_destination)
-            remember_previous_paint_file(destination, session_id, download_id)
+            # Re-applying the same paint over itself is no previous paint worth keeping.
+            if not _files_have_same_bytes(temp_destination, destination):
+                remember_previous_paint_file(destination, session_id, download_id)
             # iRacing can hold a paint file open while it reloads textures, the same
             # case move_or_extract retries for.
             for attempt in range(1, 4):
@@ -9065,6 +9181,13 @@ def _random_preference_entry_from_driver_current_entry(entry: dict[str, object] 
     source = str(entry.get("source") or "").strip()
     scheme_id = str(entry.get("scheme_id") or "").strip()
     status = str(status_code or "").strip().lower()
+    # A kept career random paint is still a random pick: a pool source id is local, a scheme number online.
+    kept_random = source == "career_random" or status == "career_kept_random"
+    local_ids = ("pool:", "ai_livery:", "pool_accessory:", "ai_livery_accessory:")
+    if kept_random and scheme_id.startswith(local_ids):
+        status = "fallback_local"
+    elif kept_random and scheme_id.isdigit():
+        status = "fallback_online"
     if source in {"random_pool", "local_random_pool"} or status in {"fallback_local", "fallback"}:
         if not scheme_id.startswith(("pool:", "ai_livery:", "pool_accessory:", "ai_livery_accessory:")):
             return None
@@ -9485,6 +9608,59 @@ def _mark_saved_files_for_driver_overrides(session: Session | None, saved_items:
         )
     return marked
 
+_DRIVER_PAINT_OVERRIDES_CACHE_LOCK = threading.Lock()
+_DRIVER_PAINT_OVERRIDES_CACHE: dict[str, object] = {}
+
+def load_driver_paint_overrides_cached() -> dict[str, dict[str, object]]:
+    """The overrides file, read again only when its size or time changes; for paths that run every tick."""
+    path = default_driver_paint_overrides_path()
+    cache_key = (str(path), _file_signature(path))
+    with _DRIVER_PAINT_OVERRIDES_CACHE_LOCK:
+        if _DRIVER_PAINT_OVERRIDES_CACHE.get("key") == cache_key:
+            return _DRIVER_PAINT_OVERRIDES_CACHE["value"]  # type: ignore[return-value]
+    overrides = load_driver_paint_overrides(path)
+    with _DRIVER_PAINT_OVERRIDES_CACHE_LOCK:
+        _DRIVER_PAINT_OVERRIDES_CACHE["key"] = cache_key
+        _DRIVER_PAINT_OVERRIDES_CACHE["value"] = overrides
+    return overrides
+
+def session_current_fixed_paint_items(
+    session: Session | None,
+    saved_items: list[SavedFile],
+    overrides: dict[str, dict[str, object]] | None = None,
+) -> list[SavedFile]:
+    """Preserved files that are still the fixed or kept paint of whoever holds that slot now.
+
+    A preserved file can be left from an earlier session, and AI IDs from 9700 up are
+    reused by the next AI or career race, so the flag alone does not make it this
+    driver's fixed paint. Career races can all report SessionID 0, so the session id
+    cannot tell them apart either; the driver's own entry (scope and scheme) can.
+    """
+    if session is None:
+        return []
+    preserved = [item for item in saved_items or [] if bool(getattr(item.download_id, "preserve_on_cleanup", False))]
+    if not preserved:
+        return []
+    if overrides is None:
+        overrides = load_driver_paint_overrides_cached()
+    if not overrides:
+        return []
+    current: list[SavedFile] = []
+    for item in preserved:
+        owner = _find_session_user_for_download_id(session, item.download_id)
+        slot = _session_asset_slot_for_paint_type(item.download_id.paint_type)
+        if owner is None or slot is None:
+            continue
+        entry = _driver_paint_override_entry_for_user(overrides, owner, slot)
+        if entry is None:
+            continue
+        entry_scheme = str(entry.get("scheme_id") or "").strip()
+        item_scheme = str(getattr(item.download_id, "tp_scheme_id", "") or "").strip()
+        if entry_scheme != item_scheme and not (not item_scheme and entry_scheme.startswith("current-")):
+            continue
+        current.append(item)
+    return current
+
 def _apply_cached_driver_paint_override_for_user(
     *,
     session: Session,
@@ -9613,7 +9789,7 @@ def apply_driver_paint_overrides(
             applied.extend(saved_items)
             if saved_callback is not None:
                 try:
-                    saved_callback(saved_items, "override")
+                    saved_callback(saved_items, CAREER_KEPT_STATUS_BY_SOURCE.get(str(entry.get("source") or "").strip().lower(), "override"))
                 except Exception:
                     logging.debug("Driver override save callback failed", exc_info=True)
             logs.append(f"Driver override applied for {label} ({user.user_id}) {kind} using scheme {entry.get('scheme_id')}.")
@@ -22446,7 +22622,8 @@ def _copy_cached_file_to_saved_target(
     temp_path = dest_path.with_name(f"{dest_path.name}.tmp_{uuid.uuid4().hex}")
     try:
         shutil.copy2(source_path, temp_path)
-        remember_previous_paint_file(dest_path, session_id, target_id)
+        if not _files_have_same_bytes(temp_path, dest_path):
+            remember_previous_paint_file(dest_path, session_id, target_id)
         os.replace(temp_path, dest_path)
     except Exception as exc:  # noqa: BLE001
         temp_path.unlink(missing_ok=True)
@@ -23697,6 +23874,11 @@ def restored_paint_status_code_for_saved_items(
     }
     if any(source in {"team_driver_preload", "team_driver_fallback", "driver_personal", "personal_driver"} for source in sources):
         return "driver_paint"
+    if any(source in TP_COLLECTION_SAVED_SOURCES for source in sources):
+        return "collection"
+    if "career_random" in sources:
+        picked = [_session_pick_status_code(item) for item in saved_items or []]
+        return next((code for code in picked if code), "fallback_online")
     if any(source in {"random_pool", "fallback_local", "local_random_pool"} for source in sources):
         return "fallback_local"
     if any(source in {"fallback_online", "showroom", "showroom_direct", "public_showroom"} for source in sources):
@@ -24049,6 +24231,125 @@ def delete_saved(
             if not deleted and item.file_path.exists():
                 logging.warning("Paint file still present after delete attempts: %s", item.file_path)
     return kept
+
+def release_career_ai_saved_files(
+    saved: Iterable[SavedFile],
+    leaving_session: Session | None,
+    next_session: Session | None = None,
+) -> list[SavedFile]:
+    """Let the cleanup delete the files of the career AI drivers of a session being left.
+
+    Their fixed and kept paints are cached under DriverOverrides and come back at the
+    next career race, so nothing has to stay in the paint folder, where the next AI
+    race that reuses the IDs from 9700 up would show them. A file stays protected
+    when the next session has the same career driver in the same slot (a refresh of
+    the same race).
+    """
+    items = list(saved or [])
+    if not session_is_career_mode(leaving_session):
+        return items
+    released: list[SavedFile] = []
+    for item in items:
+        if bool(getattr(item.download_id, "preserve_on_cleanup", False)):
+            owner = _find_session_user_for_download_id(leaving_session, item.download_id)
+            if session_user_is_career_ai(owner):
+                next_owner = _find_session_user_for_download_id(next_session, item.download_id)
+                same_driver_next = bool(
+                    next_owner is not None
+                    and session_user_is_career_ai(next_owner)
+                    and str(next_owner.override_scope) == str(owner.override_scope)
+                )
+                if not same_driver_next:
+                    item = replace(item, download_id=replace(item.download_id, preserve_on_cleanup=False))
+        released.append(item)
+    return released
+
+CAREER_AI_LEFTOVER_FIRST_ID = 9700
+CAREER_AI_LEFTOVER_LAST_ID = 9999
+CAREER_AI_LEFTOVER_MARKER_FILENAME = "career-ai-leftovers-cleaned.marker"
+_CAREER_AI_LEFTOVER_CAR_FILE_RE = re.compile(
+    r"^(?:car|car_decal|car_num)_(\d+)(?:_[a-z0-9]+)?(?:_ss)?\.tga$|^car_spec_(\d+)(?:_spec)?(?:_[a-z0-9]+)?(?:_ss)?\.mip$",
+    re.IGNORECASE,
+)
+_CAREER_AI_LEFTOVER_ROOT_FILE_RE = re.compile(r"^(?:helmet|suit)_(\d+)\.tga$", re.IGNORECASE)
+
+def default_career_ai_leftover_marker_path() -> Path:
+    appdata = os.getenv("APPDATA")
+    base = Path(appdata) / "Nishizumi-Paints" if appdata else Path.home() / "AppData" / "Roaming" / "Nishizumi-Paints"
+    return base / CAREER_AI_LEFTOVER_MARKER_FILENAME
+
+def _career_ai_leftover_id_in_range(match: re.Match[str] | None) -> bool:
+    if match is None:
+        return False
+    value = next((group for group in match.groups() if group), "")
+    return value.isdigit() and CAREER_AI_LEFTOVER_FIRST_ID <= int(value) <= CAREER_AI_LEFTOVER_LAST_ID
+
+def remove_career_ai_leftover_paint_files(
+    paints_dir: Path,
+    *,
+    cache_root: Path | None = None,
+    marker_path: Path | None = None,
+) -> list[Path]:
+    """Once per install and paint folder: delete the career AI paints 7.5.0 left there.
+
+    7.5.0 kept these files across sessions, so they stayed on AI IDs 9700-9999 for
+    later AI races. Only a file with the same bytes as a cached career paint under
+    DriverOverrides\\<kind>\\career_<name> is deleted; anything else is left alone.
+    The marker lists the paint folders already done.
+    """
+    marker = Path(marker_path) if marker_path is not None else default_career_ai_leftover_marker_path()
+    paints_root = Path(paints_dir)
+    folder_key = os.path.normcase(os.path.abspath(str(paints_root)))
+    done_folders: list[str] = []
+    if marker.exists():
+        try:
+            data = json.loads(marker.read_text(encoding="utf-8"))
+            done_folders = [str(value) for value in data.get("paint_dirs", [])] if isinstance(data, dict) else []
+        except Exception:
+            done_folders = []
+    if folder_key in done_folders:
+        return []
+    root = Path(cache_root) if cache_root is not None else default_driver_paint_override_cache_dir()
+    cached_by_size: dict[int, list[Path]] = {}
+    if root.is_dir():
+        for kind_dir in root.iterdir():
+            if not kind_dir.is_dir():
+                continue
+            for owner_dir in kind_dir.glob("career_*"):
+                for cached in owner_dir.rglob("*"):
+                    if not cached.is_file() or cached.suffix.lower() not in {".tga", ".mip"}:
+                        continue
+                    try:
+                        cached_by_size.setdefault(int(cached.stat().st_size), []).append(cached)
+                    except OSError:
+                        continue
+    removed: list[Path] = []
+    if cached_by_size and paints_root.is_dir():
+        candidates: list[Path] = []
+        for entry in paints_root.iterdir():
+            if entry.is_file() and _career_ai_leftover_id_in_range(_CAREER_AI_LEFTOVER_ROOT_FILE_RE.match(entry.name)):
+                candidates.append(entry)
+        for folder, _dirs, files in os.walk(paints_root):
+            if Path(folder) == paints_root:
+                continue
+            for name in files:
+                if _career_ai_leftover_id_in_range(_CAREER_AI_LEFTOVER_CAR_FILE_RE.match(name)):
+                    candidates.append(Path(folder) / name)
+        for candidate in candidates:
+            try:
+                size = int(candidate.stat().st_size)
+            except OSError:
+                continue
+            if not any(_files_have_same_bytes(candidate, cached) for cached in cached_by_size.get(size, [])):
+                continue
+            if _hard_delete_file(candidate, paints_root):
+                removed.append(candidate)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(
+        json.dumps({"paint_dirs": done_folders + [folder_key], "cleaned_at": time.time()}, indent=2),
+        encoding="utf-8",
+    )
+    return removed
 
 def _expected_session_target_paths(paints_dir: Path, target_is_team: bool, target_id: int, directory: str) -> list[Path]:
     paths: list[Path] = []
@@ -24804,7 +25105,8 @@ def process_session(
             logging.debug("Session progress callback failed", exc_info=True)
 
     def _on_saved_items(_downloaded: DownloadedFile, saved_items: list[SavedFile]) -> None:
-        _apply_saved_file_statuses(session, progress_statuses, saved_items, "downloaded")
+        # The same per-file code the final rows use, so a row does not change at the end of the pass.
+        _apply_saved_file_statuses(session, progress_statuses, saved_items, lambda item: _session_server_saved_status_code(item, False))
         _emit_progress_rows(saved_items)
         if reload_debouncer is not None:
             reload_debouncer.request_saved_items(saved_items)
@@ -27838,7 +28140,8 @@ class DownloaderService:
                     request.entry.get("kind"),
                 )
                 continue
-            if self.register_manual_saved_paints(session, saved_items, "override", queue_reapply=False):
+            status_code = CAREER_KEPT_STATUS_BY_SOURCE.get(str(request.entry.get("source") or "").strip().lower(), "override")
+            if self.register_manual_saved_paints(session, saved_items, status_code, queue_reapply=False):
                 applied_any = True
                 reapplied_requests.append(request)
                 reapplied_saved.extend(saved_items)
@@ -27894,14 +28197,12 @@ class DownloaderService:
             runtime_rows = list(self._runtime_snapshot.session_rows) if same_session else []
         row_base = runtime_rows or list(base_rows or [])
         session_rows = merge_session_driver_rows(current_session, row_base, list(progress_rows or []))
-        preserved_items = [
-            item
-            for item in merged_saved
-            if bool(getattr(item.download_id, "preserve_on_cleanup", False))
-        ]
-        if preserved_items:
+        # Only files that are still the fixed or kept paint of the driver in that slot
+        # now; every preserved file used to turn its row "Fixed", old ones included.
+        fixed_items = session_current_fixed_paint_items(current_session, merged_saved)
+        if fixed_items:
             statuses = _session_statuses_from_rows(session_rows)
-            _apply_saved_file_statuses(current_session, statuses, preserved_items, "override")
+            _apply_saved_file_statuses(current_session, statuses, fixed_items, _session_preserved_status_code)
             session_rows = build_session_driver_rows(current_session, statuses)
         self._update_runtime_snapshot(
             current_session,
@@ -28046,7 +28347,7 @@ class DownloaderService:
             if not changed:
                 return False
             statuses = _session_statuses_from_rows(list(self._runtime_snapshot.session_rows))
-            _apply_saved_file_statuses(current_session, statuses, unpreserved_items, "downloaded")
+            _apply_saved_file_statuses(current_session, statuses, unpreserved_items, _session_unpreserved_status_code)
             session_rows = build_session_driver_rows(current_session, statuses)
             session_rows = apply_session_row_diagnostics(
                 current_session,
@@ -28073,16 +28374,13 @@ class DownloaderService:
             current_session = self._runtime_snapshot.current_session
             if current_session is None or session_identity_fingerprint(current_session) != session_identity_fingerprint(session):
                 return processed_saved, processed_rows
-            manual_items = [
-                item
-                for item in self._runtime_snapshot.last_saved
-                if bool(getattr(item.download_id, "preserve_on_cleanup", False))
-            ]
+            runtime_saved = list(self._runtime_snapshot.last_saved)
+        manual_items = session_current_fixed_paint_items(session, runtime_saved)
         if not manual_items:
             return processed_saved, processed_rows
         merged_saved = merge_saved_files(list(processed_saved), manual_items)
         statuses = _session_statuses_from_rows(list(processed_rows))
-        _apply_saved_file_statuses(session, statuses, manual_items, "override")
+        _apply_saved_file_statuses(session, statuses, manual_items, _session_preserved_status_code)
         return merged_saved, build_session_driver_rows(session, statuses)
     def request_refresh_now(self) -> None:
         with self._lock:
@@ -28569,6 +28867,8 @@ class DownloaderService:
         paints_root: Path | None = None,
         fallback_member_id: int | None = None,
         fallback_team_id: int | None = None,
+        leaving_session: Session | None = None,
+        next_session: Session | None = None,
     ) -> list[SavedFile]:
         keep_targets = _merge_preserve_targets(
             preserve_targets,
@@ -28579,8 +28879,24 @@ class DownloaderService:
             logging.warning("Keep my livery locally is enabled, but no local iRacing member/team target could be resolved for this cleanup pass.")
         if not saved:
             return []
-        logging.info(reason)
+        saved = release_career_ai_saved_files(saved, leaving_session, next_session)
         preview_paths = iracing_ui_preview_protected_paths()
+        protected = {str(path).lower() for path in preview_paths}
+
+        def _own_file(item: SavedFile) -> bool:
+            return bool(keep_targets) and (bool(item.download_id.is_team_paint), int(item.download_id.user_id)) in keep_targets
+
+        to_delete_count = sum(
+            1
+            for item in saved
+            if not bool(getattr(item.download_id, "preserve_on_cleanup", False))
+            and not _own_file(item)
+            and str(item.file_path).lower() not in protected
+        )
+        # An exit right after an inactive cleanup has nothing left to delete; it
+        # repeated the same lines in the log.
+        log_level = logging.INFO if to_delete_count else logging.DEBUG
+        logging.log(log_level, reason)
         kept = delete_saved(
             saved,
             keep_targets=keep_targets,
@@ -28589,11 +28905,18 @@ class DownloaderService:
         )
         if preview_paths and paints_root is not None:
             self._reassert_ui_previews_now(self.get_config(), paints_root)
-        if keep_targets and kept:
+        own_count = sum(1 for item in kept if _own_file(item))
+        if own_count:
             labels = []
             for is_team, target_id in sorted(keep_targets):
                 labels.append(f"team {target_id}" if is_team else f"user {target_id}")
-            logging.info("Kept %s local livery file(s) for your local targets (%s)", len(kept), ", ".join(labels))
+            logging.log(log_level, "Kept %s local livery file(s) for your local targets (%s)", own_count, ", ".join(labels))
+        if len(kept) > own_count:
+            logging.log(
+                log_level,
+                "Kept %s other paint file(s): fixed and kept paints of other drivers, and files iRacing's car previews use",
+                len(kept) - own_count,
+            )
         return kept
     def _run_forever(self) -> None:
         crash_count = 0
@@ -28631,6 +28954,18 @@ class DownloaderService:
                 )
         except Exception as exc:  # noqa: BLE001
             logging.warning("Could not migrate old decal file names under %s: %s", paints_dir, exc)
+        try:
+            removed_leftovers = remove_career_ai_leftover_paint_files(paints_dir)
+            if removed_leftovers:
+                names = [os.path.relpath(path, paints_dir) for path in removed_leftovers]
+                logging.info(
+                    "Removed %s Career Mode AI paint file(s) that version 7.5.0 left in the paint folder (they come back from the kept career paints): %s%s",
+                    len(names),
+                    ", ".join(names[:20]),
+                    f" and {len(names) - 20} more" if len(names) > 20 else "",
+                )
+        except Exception as exc:  # noqa: BLE001
+            logging.warning("Could not remove the Career Mode AI paints left by version 7.5.0: %s", exc)
         logging.info("Using iRacing documents folder: %s", resolve_iracing_documents_dir(startup_config))
         cleanup_stale_temp_dirs(temp_dir)
         sdk_reader: IracingSdkReader | None = None
@@ -28735,6 +29070,7 @@ class DownloaderService:
                     paints_root=paints_dir,
                     fallback_member_id=last_known_member_id,
                     fallback_team_id=last_known_team_id,
+                    leaving_session=last_processed_session or current_session,
                 )
             self._update_runtime_snapshot(None, last_saved, last_known_member_id, session_rows=[])
             close_sdk_reader(sdk_reader)
@@ -28777,6 +29113,7 @@ class DownloaderService:
                             paints_root=paints_dir,
                             fallback_member_id=last_known_member_id,
                             fallback_team_id=last_known_team_id,
+                            leaving_session=current_session or last_processed_session,
                         )
                         self._update_runtime_snapshot(current_session, last_saved, last_known_member_id, session_rows=session_rows, replay_mode_active=replay_mode_active)
                     else:
@@ -28844,7 +29181,7 @@ class DownloaderService:
                         _maybe_sync_replay_packs(config, current_session_arg=current_session, saved_arg=last_saved)
                         if last_saved and config.delete_downloaded_livery:
                             inactive_reason = (
-                                f"No active valid session detected. Clearing paints from previous session {last_session}"
+                                f"No active valid session detected. Clearing paints from previous session {last_session.folder_name()}"
                                 if last_session is not None
                                 else "No active valid session detected. Clearing carried-over paints from the previous run"
                             )
@@ -28856,6 +29193,7 @@ class DownloaderService:
                                 paints_root=paints_dir,
                                 fallback_member_id=last_known_member_id,
                                 fallback_team_id=last_known_team_id,
+                                leaving_session=last_processed_session or current_session,
                             )
                         with self._lock:
                             self._pending_driver_override_applies = []
@@ -28995,6 +29333,15 @@ class DownloaderService:
                 previous_rows = list(session_rows)
                 previous_user_map = _session_user_map(previous_session)
                 same_session_identity = last_session == session.session_id
+                if (
+                    same_session_identity
+                    and previous_session is not None
+                    and (session_is_career_mode(previous_session) or session_is_career_mode(session))
+                    and session_identity_fingerprint(previous_session) != session_identity_fingerprint(session)
+                ):
+                    # Offline Career Mode races can all report SessionID 0, so the next
+                    # race at another track looked like a roster change of the last one.
+                    same_session_identity = False
                 roster_changed_same_session = bool(
                     not forced_refresh
                     and same_session_identity
@@ -29025,6 +29372,7 @@ class DownloaderService:
                 added_user_keys = sorted(set(current_user_map) - set(previous_user_map)) if roster_changed_same_session else []
                 removed_user_keys = sorted(set(previous_user_map) - set(current_user_map)) if roster_changed_same_session else []
                 session_to_process = session
+                seed_runtime_after_cleanup = False
                 if pending_team_driver_keys:
                     session_rows = merge_session_driver_rows(session, previous_rows, [])
                     self._update_runtime_snapshot(
@@ -29167,7 +29515,9 @@ class DownloaderService:
                         | {current_user_map[key] for key in changed_team_driver_keys},
                     )
                 else:
-                    self._update_runtime_snapshot(current_session, last_saved, last_known_member_id, session_rows=base_session_rows, replay_mode_active=replay_mode_active)
+                    # The new session is published after the cleanup below. Published
+                    # here, it took over the previous session's preserved files.
+                    seed_runtime_after_cleanup = True
                     session_rows = base_session_rows
                     if forced_refresh:
                         # "Refresh now" asked for every driver; a swap or a join seen on
@@ -29190,7 +29540,7 @@ class DownloaderService:
                         f"Refreshing current session files before new fetch for {session.session_id.folder_name()}"
                         if current_fingerprint == last_session_fingerprint or same_session_identity
                         else (
-                            f"Deleting paints from previous session {last_session}"
+                            f"Deleting paints from previous session {last_session.folder_name()}"
                             if last_session is not None
                             else f"Deleting carried-over paints before processing {session.session_id.folder_name()}"
                         )
@@ -29203,7 +29553,11 @@ class DownloaderService:
                         paints_root=paints_dir,
                         fallback_member_id=last_known_member_id,
                         fallback_team_id=last_known_team_id,
+                        leaving_session=previous_session,
+                        next_session=session,
                     )
+                if seed_runtime_after_cleanup:
+                    self._update_runtime_snapshot(current_session, last_saved, last_known_member_id, session_rows=base_session_rows, replay_mode_active=replay_mode_active)
                 self._set_status(f"Processing {session.session_id.folder_name()}")
                 logging.info("Processing session %s", session.session_id.folder_name())
                 restored_saved: list[SavedFile] = []
@@ -29343,6 +29697,7 @@ class DownloaderService:
                                 paints_root=paints_dir,
                                 fallback_member_id=last_known_member_id,
                                 fallback_team_id=last_known_team_id,
+                                leaving_session=session,
                             )
                         self._update_monitor_snapshot(monitor_snapshot)
                         if sdk_reader is not None:
@@ -29350,6 +29705,9 @@ class DownloaderService:
                             close_sdk_reader(sdk_reader)
                             sdk_reader = None
                             next_sdk_open_at = time.monotonic() + max(config.poll_seconds, 0.5)
+                        # The next cleanup no longer knows this session, so its career AI
+                        # files are released now.
+                        last_saved = release_career_ai_saved_files(last_saved, session)
                         current_session = None
                         last_processed_session = None
                         last_session_fingerprint = None
@@ -30385,9 +30743,9 @@ class DownloaderUI:
         self.session_tree.heading("name", text="Current driver", command=lambda: self.on_session_heading_clicked("name"))
         self.session_tree.heading("swap", text="Last swap", command=lambda: self.on_session_heading_clicked("swap"))
         self.session_tree.heading("refresh", text="Last refresh", command=lambda: self.on_session_heading_clicked("refresh"))
-        self.session_tree.column("car", width=122, minwidth=110, anchor="center", stretch=False)
-        self.session_tree.column("suit", width=122, minwidth=110, anchor="center", stretch=False)
-        self.session_tree.column("helmet", width=122, minwidth=110, anchor="center", stretch=False)
+        self.session_tree.column("car", width=140, minwidth=110, anchor="center", stretch=False)
+        self.session_tree.column("suit", width=140, minwidth=110, anchor="center", stretch=False)
+        self.session_tree.column("helmet", width=140, minwidth=110, anchor="center", stretch=False)
         self.session_tree.column("id", width=90, minwidth=82, anchor="e", stretch=False)
         self.session_tree.column("num", width=50, minwidth=44, anchor="center", stretch=False)
         self.session_tree.column("ir", width=76, minwidth=68, anchor="e", stretch=False)
@@ -30417,22 +30775,14 @@ class DownloaderUI:
         self._session_context_menu.add_command(label="Import tags from clipboard", command=self.import_tags_from_clipboard)
         self.session_tree.grid(row=0, column=0, sticky="nsew")
         session_tree_scroll.grid(row=0, column=1, sticky="ns")
-        for tag_name, color in {
-            "queued": "#6a6a6a",
-            "downloading": "#0b63b6",
-            "downloaded": "#176d2b",
-            "team_paint": "#176d2b",
-            "driver_paint": "#0b63b6",
-            "override": "#176d2b",
-            "replay": "#6d3ca6",
-            "fallback": "#a06a00",
-            "fallback_local": "#a06a00",
-            "fallback_online": "#7a3fb0",
-            "iracing_default": "#555555",
-            "missing": "#9a2020",
-            "skipped": "#555555",
-        }.items():
+        for tag_name, color in SESSION_STATUS_COLORS.items():
             self.session_tree.tag_configure(tag_name, foreground=color)
+        session_legend = ttk.Frame(driver_list_frame)
+        session_legend.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        for legend_index, (legend_code, legend_text) in enumerate(SESSION_STATUS_LEGEND):
+            ttk.Label(session_legend, text=legend_text, foreground=SESSION_STATUS_COLORS.get(legend_code, "#555555")).grid(
+                row=0, column=legend_index, sticky="w", padx=(0 if legend_index == 0 else 12, 0)
+            )
 
         driver_actions = ttk.LabelFrame(session_page, text="Driver fixed paints", padding=8)
         driver_actions.grid(row=3, column=0, sticky="ew", pady=(10, 0))
@@ -30459,7 +30809,7 @@ class DownloaderUI:
             ]
             if kind == "car":
                 actions.append(("copy_ai", "Copy to AI", 4, 0, self.copy_selected_drivers_to_ai))
-            actions.append(("file", "Assign file...", 4, 1 if kind == "car" else 0, lambda k=kind: self.assign_selected_driver_paint_from_file(k)))
+            actions.append(("file", "Assign file...", 4, 1, lambda k=kind: self.assign_selected_driver_paint_from_file(k)))
             for action_key, button_text, row_index, button_column, command in actions:
                 button = ttk.Button(block, text=button_text, command=command)
                 button.grid(row=row_index, column=button_column, sticky="ew", padx=(0 if button_column == 0 else 6, 0), pady=(4, 0))
@@ -32331,6 +32681,8 @@ class DownloaderUI:
         aliased = self._session_row_people_name(row)
         if row.display_name and aliased != row.display_name:
             text = text.replace(row.display_name, aliased, 1)
+        if getattr(row, "is_career_ai", False) and "[Career AI]" not in text:
+            text = f"{text} [Career AI]"
         return text
 
     def on_session_tree_context_menu(self, event) -> None:
@@ -32621,24 +32973,13 @@ class DownloaderUI:
             rows_sig,
         )
     def _format_session_driver_name(self, row: SessionDriverSnapshot) -> str:
+        if getattr(row, "is_career_ai", False):
+            return f"{row.display_name} [Career AI]"
         return f"{row.display_name} [AI]" if row.is_ai else row.display_name
     def _status_sort_key(self, status_code: str, status_text: str) -> tuple[int, str]:
-        order = {
-            "downloading": 0,
-            "override": 1,
-            "team_paint": 2,
-            "driver_paint": 3,
-            "downloaded": 4,
-            "fallback_online": 5,
-            "fallback_local": 6,
-            "fallback": 7,
-            "replay": 8,
-            "iracing_default": 9,
-            "missing": 10,
-            "skipped": 11,
-            "queued": 12,
-        }
-        return (order.get(str(status_code or ''), 99), str(status_text or '').lower())
+        code = str(status_code or '')
+        order = SESSION_STATUS_ORDER.index(code) if code in SESSION_STATUS_ORDER else 99
+        return (order, str(status_text or '').lower())
     def _session_status_sort_key(self, row: SessionDriverSnapshot) -> tuple[int, str]:
         return self._status_sort_key(row.status_code, row.status_text)
     def _session_license_sort_key(self, row: SessionDriverSnapshot) -> tuple[int, str]:
@@ -32944,7 +33285,7 @@ class DownloaderUI:
             can_open = len(contexts) == 1 and bool(_driver_paint_entry_url(entries[0] or current_entries[0], contexts[0][1]))
             can_assign_current = any(_can_assign_current(contexts[index][0], contexts[index][1], kind) for index in available_indices)
             can_forget = any(
-                entries[index] is not None or row_status_codes[index] in {"fallback", "fallback_local", "fallback_online"}
+                entries[index] is not None or row_status_codes[index] in {"fallback", "fallback_local", "fallback_online", "collection"}
                 for index in available_indices
             )
             can_mark_random = any(
@@ -32998,7 +33339,8 @@ class DownloaderUI:
             if len(contexts) == 1 and entries[0] is not None:
                 entry = entries[0]
                 scheme = str(entry.get("scheme_id") or "").strip()
-                status_bits.append(f"{label} fixed" + (f" #{scheme}" if scheme else ""))
+                state = "kept (career)" if str(entry.get("source") or "").strip().lower() in CAREER_KEPT_STATUS_BY_SOURCE else "fixed"
+                status_bits.append(f"{label} {state}" + (f" #{scheme}" if scheme else ""))
         if len(contexts) == 1:
             row, _user = contexts[0]
             fixed_text = "; ".join(status_bits) if status_bits else "no fixed paints"
@@ -33090,12 +33432,15 @@ class DownloaderUI:
             return
         session_name = snapshot.current_session.track_display_name or snapshot.current_session.track_name or snapshot.current_session.session_id.folder_name()
         replay_suffix = " • replay pack" if getattr(snapshot, "replay_mode_active", False) else ""
+        career_suffix = " • Career Mode" if session_is_career_mode(snapshot.current_session) else ""
         self.session_summary_var.set(
-            f"Session {snapshot.current_session.session_id.folder_name()} • {session_name}{replay_suffix} • drivers {len(rows)}"
+            f"Session {snapshot.current_session.session_id.folder_name()} • {session_name}{career_suffix}{replay_suffix} • drivers {len(rows)}"
         )
         counts = Counter(row.status_code for row in rows)
         summary_bits = []
-        for code in ("override", "team_paint", "driver_paint", "downloaded", "replay", "downloading", "fallback_online", "fallback_local", "fallback", "iracing_default", "missing", "skipped"):
+        for code in SESSION_STATUS_ORDER:
+            if code == "queued":
+                continue
             if counts.get(code):
                 summary_bits.append(f"{_session_status_meta(code)[1]} {counts[code]}")
         self.session_status_summary_var.set(" • ".join(summary_bits) if summary_bits else "No paint activity yet.")
@@ -33460,6 +33805,9 @@ class DownloaderUI:
                 # link, and an override without a scheme id was refused as invalid.
                 digest = _saved_items_session_digest(current_items)
                 entry["scheme_id"] = f"current-{normalized_kind}-{digest or int(time.time())}"
+            if str(entry.get("source") or "").strip().lower() in CAREER_KEPT_STATUS_BY_SOURCE:
+                # Pinned on purpose, so it is a fixed paint now, not a kept career pick.
+                entry["source"] = "current_session"
             action_key = self._driver_action_key(session, user, normalized_kind)
             if action_key in busy_keys:
                 self._append_log(f"Fixed {normalized_kind} assignment for {row.display_name} is already running.")
@@ -33850,10 +34198,10 @@ class DownloaderUI:
         for row, user in contexts:
             entry = _driver_paint_override_entry_for_user(overrides, user, normalized_kind)
             row_status_code = str(getattr(row, f"{normalized_kind}_status_code", "") or "")
-            is_unmemorized_fallback = row_status_code in {"fallback", "fallback_local", "fallback_online"}
+            is_unmemorized_fallback = row_status_code in {"fallback", "fallback_local", "fallback_online", "collection"}
             if entry is None and is_unmemorized_fallback:
                 self._append_log(
-                    f"{row.display_name}'s current {normalized_kind} fallback is not saved as a fixed override; nothing will be reused next session."
+                    f"{row.display_name}'s current {normalized_kind} paint is a random or collection paint that is not saved as a fixed paint; nothing will be reused next session."
                 )
                 continue
             removed, removed_files, freed_bytes = forget_driver_paint_override(
