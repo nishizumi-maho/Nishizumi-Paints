@@ -38,6 +38,20 @@ Typical flow:
 
 User configuration, cached pools, mapping overrides, and other runtime data stay in the Roaming AppData config area, not in the install folder.
 
+## Updating from inside the app
+
+The installed app can check GitHub for a new release and install it. From 7.5.1:
+
+- the update prompt shows the highlights of the new release under **What's new:** before you install
+- after the update, a short **What's new** window opens once, the first time the main window is shown on the new version
+- **What's new** on the General tab opens it again
+
+See [General Tab](General-Tab#updates-and-whats-new) for the details.
+
+## Updating from 7.5.0 to 7.5.1
+
+7.5.1 converts the 7.5.0 Career Mode AI settings on the first start and writes one line about it to the log. If career AI used your general Collection pool list in Online mode, the list is copied to the career collections. On the first start it also removes, once, the career AI files that 7.5.0 left in the iRacing paint folder. See [Career Mode AI](Career-Mode-AI#upgrading-from-750) and the [7.5.1 release notes](../release-notes/7.5.1.md#upgrade-notes).
+
 ## Updating from 6.5 to 7.0
 
 Version 7.0 is the consolidated public release after 6.5. Existing settings are reused. New or missing settings default to safer behavior:

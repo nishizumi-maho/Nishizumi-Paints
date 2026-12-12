@@ -77,6 +77,26 @@ The run reads `APP_VERSION` from the script, so the version is never typed twice
 
 A run fails instead of publishing when `APP_VERSION` is not a plain version number, when the tag suffix is not a valid tag fragment, when PyInstaller or Inno Setup produce nothing, or when the tag already exists.
 
+### Release notes: start with Highlights
+
+The in-app updater shows the highlights of a release in the update prompt, before people install it. It reads them from the release body, so every `docs/release-notes/<version>.md` starts with a `## Highlights` section:
+
+```markdown
+## Highlights
+
+- Career Mode AI: choose Off, random paints only, your collections first, or only your collections.
+- A short "What's new" list now shows before you install an update and once after the app updates.
+```
+
+- 4 to 6 bullets, each starting with `- `, in plain English
+- at most about 110 characters per bullet; the app cuts longer ones
+- no nested bullets; links and bold text are shown as plain text
+- the next heading ends the section
+
+The app takes the bullets under the first heading named `Highlights` or `What's new`, at any level. The pre-release banner in front of the notes does not get in the way. Without such a heading it falls back to the first bullet list in the body.
+
+The **What's new** window that opens after an update does not read the release notes. It uses the `WHATS_NEW` list in `Nishizumi_Paintsv6_nobrowser.py`, so add an entry for the new `APP_VERSION` there as well, with the same 4 to 6 short points.
+
 ## Ignored local output
 
 Generated artifacts and local scratch areas are intentionally ignored:
@@ -101,3 +121,4 @@ Before publishing a release:
 5. keep root-level repository noise low
 6. avoid shipping local caches, tokens, browser profiles, Playwright captures, staging folders, or downloaded paint folders
 7. upload only the freshly generated installer from the cleaned `installer/output/` folder
+8. check that `docs/release-notes/<version>.md` starts with `## Highlights` (4 to 6 short bullets) and that `WHATS_NEW` has an entry for the new version

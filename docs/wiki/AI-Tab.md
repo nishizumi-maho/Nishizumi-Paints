@@ -40,6 +40,12 @@ The AI workflow also intersects with the Random system. The config can decide wh
 
 That is why the wizard and Random tab include separate AI toggles instead of treating AI the same as real drivers.
 
+### Career Mode AI
+
+AI drivers in iRacing Career races (AI roster `Career Roster`) have their own setting. The AI boxes in Random Step 1, and the **Do not download random AI cars/helmets/suits** boxes on this tab, do not apply to them. Their choice is in **Random → Career Mode AI (iRacing Career races)**: **Off – iRacing's default paints**, **Random paints only**, **My collections first, random paints for the rest**, or **Only my collections**, with their own helmet and suit switches.
+
+See [Career Mode AI](Career-Mode-AI).
+
 ## When to use the AI tab instead of the Session tab
 
 Use the AI tab when the goal is:
