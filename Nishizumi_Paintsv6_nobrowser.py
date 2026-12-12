@@ -3136,6 +3136,8 @@ SESSION_STATUS_LEGEND: tuple[tuple[str, str], ...] = (
     ("missing", "✕ Missing"),
     ("iracing_default", "○ iRacing's default paint"),
 )
+# Two rows of five so the legend fits a 960 px wide window.
+SESSION_STATUS_LEGEND_PER_ROW = 5
 CAREER_KEPT_STATUS_BY_SOURCE: dict[str, str] = {
     "career_collection": "career_kept_collection",
     "career_random": "career_kept_random",
@@ -31984,8 +31986,9 @@ class DownloaderUI:
         session_legend = ttk.Frame(driver_list_frame)
         session_legend.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
         for legend_index, (legend_code, legend_text) in enumerate(SESSION_STATUS_LEGEND):
+            legend_row, legend_column = divmod(legend_index, SESSION_STATUS_LEGEND_PER_ROW)
             ttk.Label(session_legend, text=legend_text, foreground=SESSION_STATUS_COLORS.get(legend_code, "#555555")).grid(
-                row=0, column=legend_index, sticky="w", padx=(0 if legend_index == 0 else 12, 0)
+                row=legend_row, column=legend_column, sticky="w", padx=(0 if legend_column == 0 else 12, 0)
             )
 
         driver_actions = ttk.LabelFrame(session_page, text="Driver fixed paints", padding=8)
