@@ -9170,7 +9170,16 @@ def save_driver_paint_overrides(overrides: dict[str, dict[str, object]], path: P
             json.dumps({"overrides": clean}, indent=2, ensure_ascii=False, sort_keys=True),
             encoding="utf-8",
         )
-        os.replace(temp_path, resolved)
+        # Windows refuses the replace while another reader (the session pass, the
+        # Session tab, an antivirus scan) has the file open for a moment.
+        for attempt in range(1, 6):
+            try:
+                os.replace(temp_path, resolved)
+                break
+            except OSError as exc:
+                if attempt >= 5 or not _should_retry_save_exception(exc):
+                    raise
+                time.sleep(0.1 * attempt)
     finally:
         temp_path.unlink(missing_ok=True)
 
@@ -18140,11 +18149,40 @@ def _tp_collection_source_id(item: dict, kind: str) -> str:
     scheme_id = _tp_collection_scheme_id(item)
     return f"collection:{kind}:{scheme_id}"
 
+# A career driver's kept collection paint is re-applied as a fixed paint with the
+# source "career_collection"; it still counts as taken from the collection.
+TP_COLLECTION_SAVED_SOURCES = frozenset({"collection", "career_collection"})
+
+
+def _tp_collection_use_counts_from_saved(saved_items: Iterable[SavedFile] | None) -> dict[str, int]:
+    """How many drivers already wear each collection paint (car, helmet or suit file only)."""
+    counts: dict[str, int] = {}
+    kinds = {PaintType.CAR: "car", PaintType.HELMET: "helmet", PaintType.SUIT: "suit"}
+    seen_targets: set[tuple[str, int, bool, str]] = set()
+    for item in saved_items or []:
+        download_id = item.download_id
+        kind = kinds.get(download_id.paint_type)
+        if kind is None or bool(download_id.is_superspeedway_variant):
+            continue
+        if str(getattr(download_id, "tp_source", "") or "").strip().lower() not in TP_COLLECTION_SAVED_SOURCES:
+            continue
+        scheme_id = str(getattr(download_id, "tp_scheme_id", "") or "").strip()
+        if not scheme_id:
+            continue
+        target = (kind, int(download_id.user_id), bool(download_id.is_team_paint), str(download_id.directory).lower() if kind == "car" else "")
+        if target in seen_targets:
+            continue
+        seen_targets.add(target)
+        source_id = f"collection:{kind}:{scheme_id}"
+        counts[source_id] = counts.get(source_id, 0) + 1
+    return counts
+
+
 def _tp_collection_used_source_ids_from_saved(saved_items: Iterable[SavedFile] | None) -> set[str]:
     used_source_ids: set[str] = set()
     for item in saved_items or []:
         download_id = item.download_id
-        if str(getattr(download_id, "tp_source", "") or "").strip().lower() != "collection":
+        if str(getattr(download_id, "tp_source", "") or "").strip().lower() not in TP_COLLECTION_SAVED_SOURCES:
             continue
         scheme_id = str(getattr(download_id, "tp_scheme_id", "") or "").strip()
         if not scheme_id:
@@ -18390,23 +18428,27 @@ def _choose_tp_collection_candidate(
     used_source_ids: set[str],
     *,
     allow_repeating_when_exhausted: bool = False,
+    use_counts: dict[str, int] | None = None,
 ) -> tuple[dict | None, bool]:
     if not candidates:
         return None, False
+    counts = use_counts if use_counts is not None else {}
     available = [item for item in candidates if _tp_collection_source_id(item, kind) not in used_source_ids]
+    reused = False
     if not available:
         if not allow_repeating_when_exhausted:
             return None, False
-        chosen = random.choice(candidates)
-        source_id = _tp_collection_source_id(chosen, kind)
-        if source_id:
-            used_source_ids.add(source_id)
-        return chosen, True
+        # A collection smaller than the field: repeat the least-worn paints first,
+        # so 24 drivers on 10 paints wear each one two or three times.
+        fewest = min(counts.get(_tp_collection_source_id(item, kind), 0) for item in candidates)
+        available = [item for item in candidates if counts.get(_tp_collection_source_id(item, kind), 0) == fewest]
+        reused = True
     chosen = random.choice(available)
     source_id = _tp_collection_source_id(chosen, kind)
     if source_id:
         used_source_ids.add(source_id)
-    return chosen, False
+        counts[source_id] = counts.get(source_id, 0) + 1
+    return chosen, reused
 
 def _apply_cached_tp_collection_item_for_user(
     *,
@@ -18658,6 +18700,7 @@ def apply_tp_collection_pool_fallbacks(
     cancel_event: threading.Event | None = None,
     strict_collection_only: bool = False,
     allow_repeating_when_exhausted: bool = False,
+    keep_cached_collection_ids: Iterable[str] = (),
     _thread_handoff_done: bool = False,
 ) -> tuple[list[SavedFile], list[str], RandomFallbackSummary]:
     source_text = collection_ids if isinstance(collection_ids, str) else " ".join(str(item) for item in collection_ids)
@@ -18675,7 +18718,11 @@ def apply_tp_collection_pool_fallbacks(
     collection_pool_dir = default_tp_collection_pool_dir()
     mapping_path = mapping_path or default_tp_showroom_mapping_path()
     try:
-        removed_collections, removed_files, freed_bytes = reconcile_tp_collection_pool_cache(collection_pool_dir, parsed_collection_ids)
+        # The general pool and the Career Mode list share one cache folder; neither
+        # pass may delete the other's collections.
+        removed_collections, removed_files, freed_bytes = reconcile_tp_collection_pool_cache(
+            collection_pool_dir, [*parsed_collection_ids, *parse_tp_collection_ids_from_text(" ".join(str(item) for item in keep_cached_collection_ids))]
+        )
         if removed_collections:
             logs.append(
                 f"Trading Paints collection pool removed {removed_collections} cached collection(s) that are no longer configured ({removed_files} file(s), {freed_bytes / float(1024 ** 3):.2f} GB)."
@@ -18717,6 +18764,7 @@ def apply_tp_collection_pool_fallbacks(
     }
     used_source_ids: set[str] = set(seeded_source_ids)
     used_source_ids.update(_tp_collection_used_source_ids_from_saved(saved))
+    use_counts: dict[str, int] = _tp_collection_use_counts_from_saved(saved)
     if used_source_ids:
         logs.append(f"Trading Paints collection pool will avoid {len(used_source_ids)} source(s) already used from configured collections in this session.")
     skipped_team_event_targets = 0
@@ -18756,6 +18804,7 @@ def apply_tp_collection_pool_fallbacks(
             kind,
             used_source_ids,
             allow_repeating_when_exhausted=bool(allow_repeating_when_exhausted),
+            use_counts=use_counts,
         )
         if chosen is None:
             if candidates:
@@ -21139,6 +21188,7 @@ def remember_career_ai_random_liveries(
     if not session_is_career_mode(session) or not fallback_saved:
         return logs
     overrides = load_driver_paint_overrides(overrides_path)
+    new_entries: list[dict[str, object]] = []
     kept = 0
     for user in sorted(session.users, key=lambda item: (item.directory.lower(), item.user_id)):
         if not session_user_is_career_ai(user):
@@ -21154,17 +21204,28 @@ def remember_career_ai_random_liveries(
             )
             if entry is None:
                 continue
-            entry["source"] = "career_random"
-            _sets, copied = cache_saved_driver_paint_override(
-                _session_saved_items_for_user_kind(session, fallback_saved, user, kind, require_existing=True),
-                entry,
-                cache_root,
-            )
+            kind_items = _session_saved_items_for_user_kind(session, fallback_saved, user, kind, require_existing=True)
+            from_collection = any(str(item.download_id.tp_source or "").strip().lower() == "collection" for item in kind_items)
+            entry["source"] = "career_collection" if from_collection else "career_random"
+            _sets, copied = cache_saved_driver_paint_override(kind_items, entry, cache_root)
             if not copied:
                 continue
-            normalized = remember_driver_paint_override(entry, overrides_path)
+            normalized = _normalize_driver_paint_override_entry(entry)
+            if normalized is None:
+                continue
             overrides[_driver_paint_override_key_for_entry(normalized)] = normalized
+            new_entries.append(normalized)
             kept += 1
+    if new_entries:
+        # One write for the whole field: 24 back-to-back replaces of the same file
+        # were refused by Windows in a live session.
+        with _PAINT_PREFERENCE_FILES_LOCK:
+            current = load_driver_paint_overrides(overrides_path)
+            for normalized in new_entries:
+                key = _driver_paint_override_key_for_entry(normalized)
+                if key and key not in current:
+                    current[key] = normalized
+            save_driver_paint_overrides(current, overrides_path)
     if kept:
         logs.append(f"Career Mode: kept {kept} random AI paint(s) as fixed paints for the next races.")
     return logs
@@ -24666,6 +24727,8 @@ def process_session(
     create_session_car_thumbnails: bool = False,
     random_fallback_career_ai: bool = True,
     career_ai_keep_random_liveries: bool = True,
+    career_ai_collection_sources: str = "",
+    career_ai_collection_repeat: bool = True,
 ) -> tuple[list[SavedFile], ThroughputMonitorSnapshot, list[SessionDriverSnapshot]]:
     session_temp = temp_dir / session.session_id.folder_name()
     if session_temp.exists():
@@ -25068,16 +25131,53 @@ def process_session(
         logging.info(
             "Unnamed AI session detected: applying random paints directly to the live AI car targets. Nishizumi Paints will not create or update a local AI roster for this session."
         )
+    # Career Mode AI drivers take their random paints from the career's own
+    # Trading Paints collections first; the passes below only fill who is left.
+    career_collection_saved: list[SavedFile] = []
+    career_collection_ids = parse_tp_collection_ids_from_text(career_ai_collection_sources) if career_session else []
+    if career_collection_ids and (effective_random_fallback_ai or effective_random_helmets_ai or effective_random_suits_ai):
+        career_collection_saved, career_collection_logs, _career_collection_summary = apply_tp_collection_pool_fallbacks(
+            session=session,
+            saved=saved,
+            paints_dir=paints_dir,
+            temp_dir=temp_dir,
+            collection_ids=career_collection_ids,
+            enable_real_drivers=False,
+            enable_ai=effective_random_fallback_ai,
+            sync_my_livery_from_server=sync_my_livery_from_server,
+            random_helmets=effective_random_helmets_ai,
+            random_suits=effective_random_suits_ai,
+            random_helmets_real_drivers=False,
+            random_helmets_ai=effective_random_helmets_ai,
+            random_suits_real_drivers=False,
+            random_suits_ai=effective_random_suits_ai,
+            disable_random_in_team_events=disable_random_in_team_events,
+            disable_random_for_local_user=disable_random_for_local_user,
+            mapping_path=default_tp_showroom_mapping_path(),
+            profile_dir=default_tp_showroom_profile_dir(),
+            manifest_member_id=tp_manifest_member_id,
+            retries=retries,
+            retry_backoff_seconds=retry_backoff_seconds,
+            saved_callback=_on_fallback_saved_items,
+            used_source_ids_seed=_tp_collection_used_source_ids_from_saved(prior_saved),
+            cancel_event=cancel_event,
+            strict_collection_only=True,
+            allow_repeating_when_exhausted=bool(career_ai_collection_repeat),
+            keep_cached_collection_ids=parse_tp_collection_ids_from_text(tp_collection_pool_sources),
+        )
+        for line in career_collection_logs:
+            logging.info("Career collections: %s", line)
+    pre_fallback_saved = saved + career_collection_saved
     collection_ids = parse_tp_collection_ids_from_text(tp_collection_pool_sources)
     collection_saved: list[SavedFile] = []
     collection_logs: list[str] = []
     collection_summary = RandomFallbackSummary()
-    fallback_base_saved = saved
+    fallback_base_saved = pre_fallback_saved
     if fallback_mode == "online" and collection_ids:
         collection_used_source_ids = _tp_collection_used_source_ids_from_saved(prior_saved)
         collection_saved, collection_logs, collection_summary = apply_tp_collection_pool_fallbacks(
             session=session,
-            saved=saved,
+            saved=pre_fallback_saved,
             paints_dir=paints_dir,
             temp_dir=temp_dir,
             collection_ids=collection_ids,
@@ -25104,11 +25204,12 @@ def process_session(
             allow_repeating_when_exhausted=bool(
                 tp_collection_pool_repeat_when_strict and not bool(tp_collection_pool_allow_showroom_fallback)
             ),
+            keep_cached_collection_ids=parse_tp_collection_ids_from_text(career_ai_collection_sources),
         )
         for line in collection_logs:
             logging.info(line)
         if collection_saved:
-            fallback_base_saved = saved + collection_saved
+            fallback_base_saved = pre_fallback_saved + collection_saved
 
     if fallback_mode == "online" and (not collection_ids or bool(tp_collection_pool_allow_showroom_fallback)):
         fallback_saved, fallback_logs, fallback_summary = apply_tp_showroom_fallbacks(
@@ -25150,7 +25251,7 @@ def process_session(
     else:
         fallback_saved, fallback_logs, fallback_summary = apply_local_tp_random_fallbacks(
             session=session,
-            saved=saved,
+            saved=pre_fallback_saved,
             paints_dir=paints_dir,
             random_pool_dir=random_pool_dir,
             ai_livery_root=ai_livery_root,
@@ -25182,6 +25283,8 @@ def process_session(
             missing_source_targets=collection_misses_for_summary + fallback_summary.missing_source_targets,
             repeated_source_uses=collection_summary.repeated_source_uses + fallback_summary.repeated_source_uses,
         )
+    if career_collection_saved:
+        fallback_saved = career_collection_saved + fallback_saved
     if _cancel_requested(cancel_event):
         return _cancelled_result(
             "fallback",
@@ -26235,6 +26338,8 @@ class AppConfig:
     create_session_car_thumbnails: bool = False
     random_fallback_career_ai: bool = True
     career_ai_keep_random_liveries: bool = True
+    career_ai_collection_sources: str = ""
+    career_ai_collection_repeat: bool = True
 
 
 def team_driver_personal_fallback_slots_from_config(config: AppConfig) -> set[str]:
@@ -26543,6 +26648,8 @@ class ConfigStore:
         config.create_session_car_thumbnails = bool(getattr(config, "create_session_car_thumbnails", False))
         config.random_fallback_career_ai = bool(getattr(config, "random_fallback_career_ai", True))
         config.career_ai_keep_random_liveries = bool(getattr(config, "career_ai_keep_random_liveries", True))
+        config.career_ai_collection_sources = normalize_tp_collection_pool_sources_text(getattr(config, "career_ai_collection_sources", ""))
+        config.career_ai_collection_repeat = bool(getattr(config, "career_ai_collection_repeat", True))
         return config
     def save(self, config: AppConfig) -> None:
         safe = replace(config)
@@ -26624,6 +26731,8 @@ class ConfigStore:
         safe.create_session_car_thumbnails = bool(getattr(safe, "create_session_car_thumbnails", False))
         safe.random_fallback_career_ai = bool(getattr(safe, "random_fallback_career_ai", True))
         safe.career_ai_keep_random_liveries = bool(getattr(safe, "career_ai_keep_random_liveries", True))
+        safe.career_ai_collection_sources = normalize_tp_collection_pool_sources_text(getattr(safe, "career_ai_collection_sources", ""))
+        safe.career_ai_collection_repeat = bool(getattr(safe, "career_ai_collection_repeat", True))
         self._write_raw(asdict(safe))
 class BoundedLogQueue:
     def __init__(self, maxlen: int = LOG_QUEUE_LIMIT) -> None:
@@ -29211,6 +29320,8 @@ class DownloaderService:
                             create_session_car_thumbnails=bool(getattr(config, "create_session_car_thumbnails", False)),
                             random_fallback_career_ai=bool(getattr(config, "random_fallback_career_ai", True)),
                             career_ai_keep_random_liveries=bool(getattr(config, "career_ai_keep_random_liveries", True)),
+                            career_ai_collection_sources=str(getattr(config, "career_ai_collection_sources", "") or ""),
+                            career_ai_collection_repeat=bool(getattr(config, "career_ai_collection_repeat", True)),
                         )
                         processing_cancelled = session_cancel_event.is_set()
                     finally:
@@ -29674,6 +29785,8 @@ class DownloaderUI:
         )
         self.random_career_ai_var = tk.BooleanVar(value=bool(getattr(self.config, "random_fallback_career_ai", True)))
         self.career_ai_keep_random_var = tk.BooleanVar(value=bool(getattr(self.config, "career_ai_keep_random_liveries", True)))
+        self.career_ai_collection_sources_var = tk.StringVar(value=str(getattr(self.config, "career_ai_collection_sources", "") or ""))
+        self.career_ai_collection_repeat_var = tk.BooleanVar(value=bool(getattr(self.config, "career_ai_collection_repeat", True)))
         self.replay_name_preview_var = tk.StringVar(value="")
         self.replay_name_template_var.trace_add("write", lambda *_args: self.update_replay_name_preview())
         self.manage_cloud_sync_var = tk.BooleanVar(value=bool(getattr(self.config, "manage_cloud_sync", False)))
@@ -30839,6 +30952,17 @@ class DownloaderUI:
             career_box,
             text="Keep each driver's paint",
             variable=self.career_ai_keep_random_var,
+            command=self.on_setting_changed,
+        ).pack(anchor="w", pady=(4, 0))
+        ttk.Label(career_box, text="Career collections (IDs or URLs):").pack(anchor="w", pady=(6, 0))
+        career_collections_entry = ttk.Entry(career_box, textvariable=self.career_ai_collection_sources_var, width=34)
+        career_collections_entry.pack(anchor="w", pady=(2, 0))
+        career_collections_entry.bind("<Return>", lambda _e: self.on_career_ai_collections_changed())
+        career_collections_entry.bind("<FocusOut>", lambda _e: self.on_career_ai_collections_changed())
+        ttk.Checkbutton(
+            career_box,
+            text="Repeat collection paints when they run out",
+            variable=self.career_ai_collection_repeat_var,
             command=self.on_setting_changed,
         ).pack(anchor="w", pady=(4, 0))
 
@@ -34463,6 +34587,13 @@ class DownloaderUI:
             finally:
                 os._exit(0)
 
+    def on_career_ai_collections_changed(self) -> None:
+        normalized = normalize_tp_collection_pool_sources_text(self.career_ai_collection_sources_var.get())
+        if normalized != self.career_ai_collection_sources_var.get():
+            self.career_ai_collection_sources_var.set(normalized)
+        if normalized != str(getattr(self.config, "career_ai_collection_sources", "") or ""):
+            self.on_setting_changed()
+
     def on_random_fallback_targets_changed(self) -> None:
         self._update_tp_fallback_ui(force=True)
         self.on_setting_changed()
@@ -35370,6 +35501,8 @@ class DownloaderUI:
             create_session_car_thumbnails=bool(self.create_session_car_thumbnails_var.get()),
             random_fallback_career_ai=bool(self.random_career_ai_var.get()),
             career_ai_keep_random_liveries=bool(self.career_ai_keep_random_var.get()),
+            career_ai_collection_sources=normalize_tp_collection_pool_sources_text(self.career_ai_collection_sources_var.get()),
+            career_ai_collection_repeat=bool(self.career_ai_collection_repeat_var.get()),
             # Read from disk, not memory: another launch may have saved a new startup
             # mode since this window opened, and saving settings must not undo it.
             launch_mode_preference=self.config_store.load_launch_mode_preference(),
@@ -35643,12 +35776,17 @@ class DownloaderUI:
         self.config = self._read_ui_config()
         self.config_store.save(self.config)
         self.tp_collection_pool_sources_var.set(getattr(self.config, "tp_collection_pool_sources", ""))
+        if hasattr(self, "career_ai_collection_sources_var"):
+            self.career_ai_collection_sources_var.set(getattr(self.config, "career_ai_collection_sources", ""))
         self._sync_tp_collection_pool_listbox_from_var()
         self._refresh_tp_collection_pool_summary()
         new_collection_ids = set(parse_tp_collection_ids_from_text(getattr(self.config, "tp_collection_pool_sources", "")))
         if old_collection_ids != new_collection_ids:
             try:
-                removed_collections, removed_files, freed_bytes = reconcile_tp_collection_pool_cache(default_tp_collection_pool_dir(), new_collection_ids)
+                career_collection_ids = parse_tp_collection_ids_from_text(getattr(self.config, "career_ai_collection_sources", ""))
+                removed_collections, removed_files, freed_bytes = reconcile_tp_collection_pool_cache(
+                    default_tp_collection_pool_dir(), new_collection_ids | set(career_collection_ids)
+                )
                 if removed_collections:
                     logging.info(
                         "Trading Paints collection pool removed %s cached collection(s) no longer configured (%s file(s), %.2f GB).",

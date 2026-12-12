@@ -28,7 +28,7 @@ From 7.3.2 the installed app can update itself: when a newer release is found it
 ## What's new in 7.5.0
 
 - **Career Mode AI paints**: give each iRacing Career Mode AI driver a fixed car, helmet and suit from a Trading Paints showroom link, a `.tga` file on disk (**Assign file...**), the current paint, or a random pick. The paint comes back in every later race of that career and never shows up in ordinary AI races.
-- **Career Mode AI** settings on the Random tab turn random paints for career AI drivers on or off, and can keep each driver's first random paint for the whole career.
+- **Career Mode AI** settings on the Random tab turn random paints for career AI drivers on or off, can keep each driver's first random paint for the whole career, and take **Career collections**: Trading Paints collections used only for career drivers, spread evenly when the collection is smaller than the field.
 
 ## What's new in 7.4.0
 

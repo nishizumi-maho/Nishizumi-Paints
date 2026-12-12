@@ -9,9 +9,12 @@ All notable user-facing changes to Nishizumi Paints are documented here.
 - **Career Mode AI paints.** The app recognises an iRacing Career Mode race (AI roster `Career Roster`) and gives each career AI driver their own fixed paints. Every **Driver fixed paints** action on the Session tab works on career AI drivers: **Assign link...** (Trading Paints showroom), **Assign current**, **Random**, **Restore previous** and **Forget**. A paint assigned to a career driver comes back in every later race of that career, written to the driver's current `car_<id>.tga`, `helmet_<id>.tga` and `suit_<id>.tga`.
 - **Assign file...** on the Session tab: use a `.tga` from disk as a driver's fixed car, helmet or suit paint. A spec map saved next to the paint as `car_spec_<name>.mip` or `<name>_spec.mip` is used with it.
 - **Career Mode AI** settings on the Random tab: **Random paints** turns random fallback paints for career AI drivers on or off, separately from ordinary AI races, and **Keep each driver's paint** keeps the first random paint a career driver gets for the rest of the career. Both are on by default.
+- **Career collections** (PRO and numbered paints in a collection are skipped, as in the general pool) in the same box: Trading Paints collection IDs or URLs used only for Career Mode AI drivers, before the general collection pool, showroom and local pool. **Repeat collection paints when they run out** (on by default) covers a field larger than the collection.
 
 ### Changed
 
+- When a collection has fewer paints than the field and repeats are allowed, the least-used paints are repeated first, so every paint is worn about equally instead of a few paints landing on many cars. This applies to the general collection pool too.
+- Collection paints that career drivers already keep count as used, so drivers new to the career get paints nobody else wears while the collection has unused paints.
 - Career AI paints are stored by driver name and car, not by UserID. Ordinary AI races use the same 9700+ UserIDs, so a career paint never shows up in an ordinary AI race, and a paint follows its driver if iRacing renumbers the career roster.
 
 ### Checked

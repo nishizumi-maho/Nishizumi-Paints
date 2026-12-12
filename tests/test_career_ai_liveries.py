@@ -226,3 +226,222 @@ class CareerSettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CareerCollectionProcessSessionTests(unittest.TestCase):
+    """process_session on a Career Mode session, with the paint sources faked."""
+
+    def setUp(self):
+        import gc
+        import os
+        from unittest import mock
+
+        gc.collect()
+        self.root = Path(tempfile.mkdtemp(prefix="nishizumi-career-"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.paints = self.root / "paint"
+        self.calls = {"collection": [], "local": []}
+        for patcher in (
+            mock.patch.dict(os.environ, {"APPDATA": str(self.root / "appdata")}),
+            mock.patch.object(APP, "_collect_wanted_downloads", lambda **_kwargs: []),
+            mock.patch.object(APP, "apply_tp_collection_pool_fallbacks", self._fake_collection),
+            mock.patch.object(APP, "apply_local_tp_random_fallbacks", self._fake_local),
+            mock.patch.object(APP, "remember_previous_paint_file", lambda *a, **k: False),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _paint(self, session, user, tag):
+        car_dir = self.paints / CAR
+        car_dir.mkdir(parents=True, exist_ok=True)
+        path = car_dir / f"car_{user.user_id}.tga"
+        path.write_bytes(tag.encode() * 32)
+        download_id = APP.DownloadId(user_id=user.user_id, directory=CAR, paint_type=APP.PaintType.CAR, tp_scheme_id=f"{tag}-{user.user_id}")
+        return APP.SavedFile(session_id=session.session_id, download_id=download_id, file_path=path)
+
+    def _fake_collection(self, session, saved, paints_dir, temp_dir, collection_ids, enable_real_drivers, enable_ai, sync_my_livery_from_server, **kwargs):
+        self.calls["collection"].append({
+            "ids": list(collection_ids),
+            "real": enable_real_drivers,
+            "ai": enable_ai,
+            "saved": list(saved),
+            "keep": list(kwargs.get("keep_cached_collection_ids") or []),
+        })
+        if list(collection_ids) != ["999"] or not enable_ai:
+            return [], [], APP.RandomFallbackSummary()
+        # The career collection only has a paint for Jay Scullin.
+        jay = _user(session, "Jay Scullin")
+        return [self._paint(session, jay, "collection")], ["collection pass"], APP.RandomFallbackSummary()
+
+    def _fake_local(self, *, session, saved, enable_ai, **kwargs):
+        self.calls["local"].append({"saved": list(saved), "ai": enable_ai})
+        filled = {item.download_id.user_id for item in saved}
+        items = [self._paint(session, user, "pool") for user in session.users if user.is_ai and enable_ai and user.user_id not in filled]
+        return items, [], APP.RandomFallbackSummary()
+
+    def _run(self, session, career_sources="https://www.tradingpaints.com/collections/view/999", general_sources=""):
+        saved, _monitor, _rows = APP.process_session(
+            session=session,
+            paints_dir=self.paints,
+            temp_dir=self.root / "temp",
+            ai_rosters_dir=None,
+            max_concurrent_manifests=2,
+            max_concurrent_downloads=2,
+            download_workers_mode="manual",
+            manual_manifest_workers=2,
+            manual_download_workers=2,
+            manual_save_workers=2,
+            retries=1,
+            retry_backoff_seconds=0.0,
+            sync_my_livery_from_server=False,
+            random_fallback_real_drivers=False,
+            random_fallback_ai=False,
+            random_helmets=False,
+            random_suits=False,
+            random_helmets_real_drivers=False,
+            random_helmets_ai=False,
+            random_suits_real_drivers=False,
+            random_suits_ai=False,
+            disable_random_in_team_events=True,
+            disable_random_for_local_user=True,
+            team_driver_personal_fallback_slots=(),
+            ai_collection_skip_random_cars=True,
+            ai_collection_skip_random_helmets=True,
+            ai_collection_skip_random_suits=True,
+            keep_tp_paints_in_random_pool=False,
+            max_random_pool_gb=0.0,
+            tp_fallback_mode="online" if general_sources else "local",
+            tp_collection_pool_sources=general_sources,
+            tp_collection_pool_allow_showroom_fallback=False,
+            random_fallback_career_ai=True,
+            career_ai_keep_random_liveries=True,
+            career_ai_collection_sources=career_sources,
+        )
+        return saved
+
+    def test_career_collections_go_first_and_only_to_career_ai(self):
+        session = _career_session()
+        self._run(session)
+        (career_call,) = self.calls["collection"]
+        self.assertEqual(career_call["ids"], ["999"])
+        self.assertFalse(career_call["real"])
+        self.assertTrue(career_call["ai"])
+        # The pool pass sees Jay's collection paint and only fills Steve.
+        (local_call,) = self.calls["local"]
+        self.assertIn(9701, {item.download_id.user_id for item in local_call["saved"]})
+        self.assertTrue((self.paints / CAR / "car_9701.tga").read_bytes().startswith(b"collection"))
+        self.assertTrue((self.paints / CAR / "car_9700.tga").read_bytes().startswith(b"pool"))
+
+    def test_kept_collection_paint_comes_back_next_race(self):
+        self._run(_career_session())
+        overrides = APP.load_driver_paint_overrides()
+        jay = next(entry for entry in overrides.values() if entry.get("scope") == "career:jay scullin")
+        self.assertEqual(jay["scheme_id"], "collection-9701")
+        (self.paints / CAR / "car_9701.tga").unlink()
+        applied, _logs = APP.apply_driver_paint_overrides(session=_career_session(session_id=8), saved=[], paints_dir=self.paints)
+        self.assertIn("car_9701.tga", {item.file_path.name for item in applied})
+
+    def test_ordinary_ai_races_ignore_career_collections(self):
+        self._run(_career_session(roster_name=""))
+        self.assertEqual(self.calls["collection"], [])
+
+
+class CollectionSizeTests(unittest.TestCase):
+    """Collections larger or smaller than the field."""
+
+    @staticmethod
+    def _candidates(count):
+        return [{"id": str(1000 + index)} for index in range(count)]
+
+    def _deal(self, drivers, candidates, repeat, seed_saved=()):
+        used = APP._tp_collection_used_source_ids_from_saved(seed_saved)
+        counts = APP._tp_collection_use_counts_from_saved(seed_saved)
+        picks = []
+        for _ in range(drivers):
+            chosen, _reused = APP._choose_tp_collection_candidate(
+                candidates, "car", used, allow_repeating_when_exhausted=repeat, use_counts=counts
+            )
+            picks.append(chosen["id"] if chosen else None)
+        return picks
+
+    def test_larger_collection_gives_every_driver_a_different_paint(self):
+        picks = self._deal(24, self._candidates(40), repeat=True)
+        self.assertEqual(len(set(picks)), 24)
+
+    def test_smaller_collection_spreads_repeats_evenly(self):
+        for _ in range(20):
+            picks = self._deal(24, self._candidates(10), repeat=True)
+            uses = [picks.count(str(1000 + index)) for index in range(10)]
+            self.assertEqual(sum(uses), 24)
+            self.assertLessEqual(max(uses) - min(uses), 1, uses)
+
+    def test_smaller_collection_without_repeat_leaves_the_rest_for_other_sources(self):
+        picks = self._deal(24, self._candidates(10), repeat=False)
+        self.assertEqual(len([pick for pick in picks if pick]), 10)
+        self.assertEqual(picks.count(None), 14)
+
+    def test_paints_already_kept_by_career_drivers_are_not_handed_out_again(self):
+        kept = [
+            APP.SavedFile(
+                session_id=APP.SessionId(1, None),
+                download_id=APP.DownloadId(user_id=9700 + index, directory=CAR, paint_type=APP.PaintType.CAR, tp_scheme_id=str(1000 + index), tp_source="career_collection"),
+                file_path=Path(f"car_{9700 + index}.tga"),
+            )
+            for index in range(3)
+        ]
+        picks = self._deal(5, self._candidates(8), repeat=True, seed_saved=kept)
+        self.assertFalse({"1000", "1001", "1002"} & set(picks))
+        self.assertEqual(len(set(picks)), 5)
+
+
+class CareerCollectionCacheTests(CareerCollectionProcessSessionTests):
+    def test_each_pass_keeps_the_other_lists_cached_collections(self):
+        self._run(_career_session(), general_sources="555")
+        career_call, general_call = self.calls["collection"]
+        self.assertEqual((career_call["ids"], career_call["keep"]), (["999"], ["555"]))
+        self.assertEqual((general_call["ids"], general_call["keep"]), (["555"], ["999"]))
+
+    def test_reconcile_keeps_every_listed_collection(self):
+        pool = self.root / "pool"
+        for collection_id in ("555", "999", "123"):
+            (pool / collection_id).mkdir(parents=True)
+            (pool / collection_id / "car.tga").write_bytes(b"x")
+        APP.reconcile_tp_collection_pool_cache(pool, ["555", "999"])
+        self.assertEqual(sorted(child.name for child in pool.iterdir()), ["555", "999"])
+
+
+class OverrideSaveRetryTests(_TmpDirs):
+    def test_a_briefly_locked_overrides_file_is_saved_on_retry(self):
+        from unittest import mock
+
+        real_replace = APP.os.replace
+        failures = [PermissionError(5, "Access is denied")]
+
+        def flaky_replace(src, dst):
+            if failures:
+                raise failures.pop()
+            return real_replace(src, dst)
+
+        entry = {"user_id": 9701, "kind": "car", "directory": CAR, "scheme_id": "42", "scope": "career:jay scullin"}
+        with mock.patch.object(APP.os, "replace", flaky_replace), mock.patch.object(APP.time, "sleep"):
+            APP.save_driver_paint_overrides({"k": entry})
+        self.assertEqual(len(APP.load_driver_paint_overrides()), 1)
+
+    def test_keeping_a_whole_field_writes_the_file_once(self):
+        from unittest import mock
+
+        session = _career_session()
+        car_dir = self.paints / CAR
+        car_dir.mkdir(parents=True)
+        fallback = []
+        for user in session.users:
+            if not user.is_ai:
+                continue
+            path = car_dir / f"car_{user.user_id}.tga"
+            path.write_bytes(b"paint")
+            fallback.append(APP.SavedFile(session.session_id, APP.DownloadId(user_id=user.user_id, directory=CAR, paint_type=APP.PaintType.CAR, tp_scheme_id=f"s{user.user_id}", tp_source="collection"), path))
+        with mock.patch.object(APP, "save_driver_paint_overrides", wraps=APP.save_driver_paint_overrides) as save:
+            APP.remember_career_ai_random_liveries(session, fallback)
+        self.assertEqual(save.call_count, 1)
+        sources = {entry["source"] for entry in APP.load_driver_paint_overrides().values()}
+        self.assertEqual(sources, {"career_collection"})
