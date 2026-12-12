@@ -57,7 +57,7 @@ except Exception:  # pragma: no cover - depends on the Python build
 # Browserless copy: Trading Paints browser automation is intentionally disabled.
 sync_playwright = None
 APP_NAME = "Nishizumi Paints"
-APP_VERSION = "7.5.0"
+APP_VERSION = "7.5.1"
 APP_REGISTRY_NAME = "NishizumiPaints"
 APP_CONFIG_DIRNAME = "NishizumiPaints"
 APP_TOOLTIP = f"{APP_NAME} {APP_VERSION}"
@@ -1311,6 +1311,8 @@ class GitHubReleaseInfo:
     published_at: str | None = None
     asset_size: int = 0
     asset_sha256: str | None = None
+    # Short plain-text "What's new" lines from the release notes, shown before installing.
+    highlights: tuple[str, ...] = ()
 
     def installer_is_verifiable(self) -> bool:
         """True when the asset can be downloaded and checked before it is executed."""
@@ -1409,6 +1411,216 @@ def parse_release_body_sha256(body: str | None, asset_name: str | None) -> str |
     return None
 
 
+RELEASE_HIGHLIGHT_ITEM_MAX_CHARS = 110
+_RELEASE_HIGHLIGHT_HEADINGS = ("highlights", "what's new", "whats new")
+_MARKDOWN_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
+_MARKDOWN_BOLD_HEADING_RE = re.compile(r"^\s{0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*:?\s*$")
+_MARKDOWN_BULLET_RE = re.compile(r"^( *)[-*+]\s+(.*)$")
+
+
+def _release_markdown_to_text(text: str) -> str:
+    """Release-note markdown as one line of plain text."""
+    value = str(text or "")
+    value = re.sub(r"^\[[ xX]\]\s+", "", value.strip())
+    value = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", value)
+    value = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", value)
+    value = re.sub(r"\[([^\]]+)\]\[[^\]]*\]", r"\1", value)
+    value = re.sub(r"<(https?://[^>\s]+)>", r"\1", value)
+    value = re.sub(r"<[^>\n]+>", "", value)
+    value = re.sub(r"`+([^`]*)`+", r"\1", value)
+    value = re.sub(r"(\*\*|__)(.+?)\1", r"\2", value)
+    value = re.sub(r"~~(.+?)~~", r"\1", value)
+    value = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"\1", value)
+    value = re.sub(r"(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])", r"\1", value)
+    value = html.unescape(value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _release_heading_text(line: str) -> str | None:
+    match = _MARKDOWN_HEADING_RE.match(line) or _MARKDOWN_BOLD_HEADING_RE.match(line)
+    if not match:
+        return None
+    return _release_markdown_to_text(match.group(1)).rstrip(":").strip()
+
+
+def _is_release_highlights_heading(text: str) -> bool:
+    normalized = str(text or "").strip().lower().replace("\u2019", "'")
+    return any(normalized == name or normalized.startswith(f"{name} ") for name in _RELEASE_HIGHLIGHT_HEADINGS)
+
+
+def _shorten_release_highlight(text: str, limit: int = RELEASE_HIGHLIGHT_ITEM_MAX_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1].rstrip()
+    space = cut.rfind(" ")
+    if space >= limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def parse_release_highlights(body: str | None, max_items: int = 6, max_chars: int = 600) -> tuple[str, ...]:
+    """A few short plain-text lines about a release, read from its notes.
+
+    Takes the bullet items under the first "Highlights" or "What's new" heading (any
+    level) up to the next heading; without such a heading, the first bullet list.
+    """
+    text = str(body or "")
+    if not text.strip() or max_items <= 0:
+        return ()
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    start = None
+    for index, line in enumerate(lines):
+        heading = _release_heading_text(line)
+        if heading is not None and _is_release_highlights_heading(heading):
+            start = index + 1
+            break
+    in_section = start is not None
+    raw_items: list[str] = []
+    in_list = False
+    for line in lines[(start or 0):]:
+        if _release_heading_text(line) is not None and not _MARKDOWN_BULLET_RE.match(line):
+            if in_section or in_list:
+                break
+            continue
+        bullet = _MARKDOWN_BULLET_RE.match(line)
+        if bullet:
+            if len(bullet.group(1)) <= 1:
+                raw_items.append(bullet.group(2))
+                in_list = True
+            continue
+        if not line.strip():
+            continue
+        if in_list and line.startswith("  ") and raw_items:
+            # A wrapped bullet continues on an indented line.
+            raw_items[-1] = f"{raw_items[-1]} {line.strip()}"
+            continue
+        if in_list and not in_section:
+            break
+    items: list[str] = []
+    total = 0
+    for raw in raw_items:
+        if re.search(r"\b[0-9a-fA-F]{64}\b", raw):
+            continue
+        item = _shorten_release_highlight(_release_markdown_to_text(raw))
+        if not re.search(r"\w", item):
+            continue
+        if total + len(item) > max_chars:
+            if items:
+                break
+            item = _shorten_release_highlight(item, max(2, int(max_chars)))
+        items.append(item)
+        total += len(item)
+        if len(items) >= max_items:
+            break
+    return tuple(items)
+
+
+# Shown once after the app updates to a new version, newest first. Keep each line
+# short and plain: it is read by people who did not ask to read release notes.
+WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "7.5.1": (
+        "Career Mode AI: choose Off, random paints only, your collections first with random paints for the rest, or only your collections.",
+        "Career Mode AI settings are now in Easy mode and in Quick Start too.",
+        "Random tab: clearer steps and plain choices for what happens when collections run out.",
+        "Session tab: a colour for each paint source, a colour legend, and no more all-green rows in Career races.",
+        "Cleaner activity log and fewer texture reloads while paints arrive.",
+        "Updates now show a short list of what's new before you install them.",
+    ),
+}
+# Settings saved before 7.5.1 have no last_seen_version; they come from 7.5.0 or older.
+WHATS_NEW_LEGACY_LAST_SEEN_VERSION = "7.5.0"
+WHATS_NEW_MAX_BULLETS = 10
+
+
+def update_prompt_highlight_lines(release: object) -> list[str]:
+    """The "What's new:" block of the update prompt, ending with a blank line, or nothing."""
+    try:
+        highlights = [str(item).strip() for item in (getattr(release, "highlights", ()) or ()) if str(item).strip()]
+    except TypeError:
+        highlights = []
+    if not highlights:
+        return []
+    return ["What's new:", *[f"• {item}" for item in highlights], ""]
+
+
+def github_release_page_url(version: str) -> str:
+    tag = str(version or "").strip()
+    if not tag:
+        return GITHUB_RELEASES_PAGE_LATEST
+    if not tag.lower().startswith("v"):
+        tag = f"v{tag}"
+    return f"https://github.com/{GITHUB_RELEASE_OWNER}/{GITHUB_RELEASE_REPO}/releases/tag/{tag}"
+
+
+def whats_new_versions_between(after_version: str, up_to_version: str, notes: dict[str, Sequence[str]] | None = None) -> list[str]:
+    """Versions with notes newer than after_version and not newer than up_to_version, newest first."""
+    import functools
+
+    notes = WHATS_NEW if notes is None else notes
+    after = str(after_version or "").strip()
+    versions = [
+        version
+        for version in notes
+        if (not after or compare_version_tags(version, after) > 0) and compare_version_tags(version, up_to_version) <= 0
+    ]
+    versions.sort(key=functools.cmp_to_key(compare_version_tags), reverse=True)
+    return versions
+
+
+def whats_new_startup_plan(
+    app_version: str,
+    last_seen_version: str,
+    *,
+    fresh_install: bool = False,
+    notes: dict[str, Sequence[str]] | None = None,
+) -> tuple[list[str], bool]:
+    """Which "What's new" versions to show at startup, and whether to record app_version as seen.
+
+    A fresh install (no settings yet, or Quick Start still to come) records the
+    version silently. An update shows the notes of every version since the last one
+    seen. Running an older build than the last one seen changes nothing.
+    """
+    last_seen = str(last_seen_version or "").strip()
+    if fresh_install or not last_seen:
+        return [], True
+    if compare_version_tags(app_version, last_seen) <= 0:
+        return [], False
+    return whats_new_versions_between(last_seen, app_version, notes), True
+
+
+def whats_new_bullets(
+    versions: Iterable[str],
+    notes: dict[str, Sequence[str]] | None = None,
+    max_items: int = WHATS_NEW_MAX_BULLETS,
+) -> list[tuple[str, str]]:
+    """(version, line) pairs for the given versions, at most max_items lines."""
+    notes = WHATS_NEW if notes is None else notes
+    lines: list[tuple[str, str]] = []
+    for version in versions:
+        for line in notes.get(version, ()):
+            if len(lines) >= max_items:
+                return lines
+            text = str(line or "").strip()
+            if text:
+                lines.append((version, text))
+    return lines
+
+
+def quick_start_forces_safe_lanes(selected_ui_mode: object, initial_ui_mode: object, *, rerun: bool) -> bool:
+    """Whether finishing Quick Start sets the online lanes to Safe.
+
+    The first run does it whenever Easy mode is chosen. A re-run only does it when the
+    user switched from Advanced to Easy on the interface page, so an Easy user who
+    re-runs the wizard keeps the lanes they chose since.
+    """
+    selected = normalize_ui_mode_preference(selected_ui_mode)
+    if selected != "easy":
+        return False
+    if not rerun:
+        return True
+    return normalize_ui_mode_preference(initial_ui_mode) != "easy"
+
+
 def _extract_release_info(payload: dict) -> GitHubReleaseInfo:
     if not isinstance(payload, dict):
         raise RuntimeError("GitHub update check returned an invalid response.")
@@ -1447,6 +1659,11 @@ def _extract_release_info(payload: dict) -> GitHubReleaseInfo:
     if asset_sha256 is None:
         asset_sha256 = parse_release_body_sha256(payload.get('body'), asset_name)
     published_at = str(payload.get('published_at') or '').strip() or None
+    try:
+        highlights = parse_release_highlights(payload.get('body') if isinstance(payload.get('body'), str) else "")
+    except Exception:
+        logging.debug("Could not read the release highlights", exc_info=True)
+        highlights = ()
     return GitHubReleaseInfo(
         tag_name=tag_name,
         html_url=html_url or GITHUB_RELEASES_PAGE_LATEST,
@@ -1455,6 +1672,7 @@ def _extract_release_info(payload: dict) -> GitHubReleaseInfo:
         published_at=published_at,
         asset_size=asset_size,
         asset_sha256=asset_sha256,
+        highlights=highlights,
     )
 def _github_get_json(url: str, timeout: tuple[float, float] = (5.0, 12.0)) -> dict | list:
     try:
@@ -21858,6 +22076,94 @@ def _career_ai_paint_source_effective_text(mode: str, has_collections: bool) -> 
     return "career collections only (drivers the collections cannot cover keep iRacing's default paint)"
 
 
+# The Career Mode AI choice as the app shows it: (paint source, label), in display order.
+CAREER_AI_PAINT_SOURCE_CHOICES = (
+    ("off", "Off – iRacing's default paints"),
+    ("random", "Random paints only"),
+    ("collections_then_random", "My collections first, random paints for the rest"),
+    ("collections", "Only my collections"),
+)
+CAREER_AI_COLLECTIONS_ONLY_HINT = (
+    "Drivers the collections can't cover keep iRacing's default paint. PRO and numbered paints are skipped."
+)
+# The general Collection pool choice for drivers the collections cannot cover: (mode, label).
+TP_COLLECTION_POOL_LEFTOVER_CHOICES = (
+    ("collections_then_random", "Give a random paint (public showroom, then your local pool)"),
+    ("collections_only_repeat", "Reuse a collection paint"),
+    ("collections_only", "Keep their current paint"),
+)
+
+
+def career_ai_paint_source_uses_collections(mode: object) -> bool:
+    return normalize_career_ai_paint_source(mode) in {"collections", "collections_then_random"}
+
+
+def career_ai_paint_source_uses_random(mode: object) -> bool:
+    return normalize_career_ai_paint_source(mode) in {"random", "collections_then_random"}
+
+
+def career_ai_paint_source_summary(mode: object, collection_count: int, fallback_mode: object = "online") -> str:
+    """One plain sentence about what Career Mode AI drivers get with these settings."""
+    mode = normalize_career_ai_paint_source(mode)
+    count = max(0, int(collection_count or 0))
+    random_source = (
+        "your local random pool" if str(fallback_mode or "").strip().lower() == "local" else "the Trading Paints showroom"
+    )
+    if mode == "off":
+        return "Career AI drivers keep iRacing's default paints (unless you gave one a fixed paint)."
+    if mode == "random":
+        return f"Career AI drivers get random paints from {random_source}."
+    collections = _tp_collection_count_text(count, "career collection")
+    if mode == "collections_then_random":
+        if not count:
+            return f"No career collections listed yet, so career AI drivers get random paints from {random_source}."
+        return f"Career AI drivers get paints from {collections} first; the rest get random paints from {random_source}."
+    if not count:
+        return "No career collections listed yet, so career AI drivers keep iRacing's default paints."
+    return f"Career AI drivers get paints only from {collections}."
+
+
+def tp_collection_pool_summary_text(collection_ids: Sequence[str], pool_mode: object, fallback_mode: object) -> str:
+    """The Collection pool status in plain words; the pool is used only with Online."""
+    ids = [str(item) for item in collection_ids or [] if str(item).strip()]
+    mode = str(pool_mode or "").strip().lower()
+    if mode not in TP_COLLECTION_POOL_MODES:
+        mode = "collections_then_random"
+    if str(fallback_mode or "").strip().lower() != "online":
+        if ids:
+            return f"Not used right now: {_tp_collection_count_text(len(ids), 'collection')} listed, but the collection pool works only when Step 2 is Online."
+        return "Not used right now: the collection pool works only when Step 2 is Online."
+    if not ids:
+        return "No collections listed. Random paints come straight from the Trading Paints showroom."
+    listed = f"{_tp_collection_count_text(len(ids), 'collection')} ({', '.join(ids)})"
+    if mode == "collections_only_repeat":
+        return f"Using only {listed}. When there are more drivers than paints, collection paints are reused."
+    if mode == "collections_only":
+        return f"Using only {listed}. Drivers they can't cover keep their current paint."
+    return f"Using {listed} first. Drivers they can't cover get a random showroom paint."
+
+
+def easy_random_source_summary(fallback_mode: object, collection_count: int, pool_mode: object) -> str:
+    """The one-line random paint summary of the Easy screen."""
+    online = str(fallback_mode or "").strip().lower() == "online"
+    source = "Online (Trading Paints showroom)" if online else "Local (your local random pool)"
+    count = max(0, int(collection_count or 0))
+    if not count:
+        collections = "none"
+    elif not online:
+        collections = "not used with Local"
+    else:
+        mode = str(pool_mode or "").strip().lower()
+        listed = str(count)
+        if mode == "collections_only_repeat":
+            collections = f"{listed} only, paints reused when needed"
+        elif mode == "collections_only":
+            collections = f"{listed} only"
+        else:
+            collections = f"{listed}, then random paints"
+    return f"Source: {source} • Collections: {collections} • change in Advanced → Random"
+
+
 _CAREER_AI_PAINT_SOURCE_MIGRATION_LOGGED = False
 
 
@@ -27275,6 +27581,8 @@ class AppConfig:
     career_ai_paint_source: str = "random"
     career_ai_helmets: bool = True
     career_ai_suits: bool = True
+    # The app version whose "What's new" the user has seen; empty on a fresh install.
+    last_seen_version: str = ""
 
 
 def team_driver_personal_fallback_slots_from_config(config: AppConfig) -> set[str]:
@@ -27625,7 +27933,21 @@ class ConfigStore:
             config.career_ai_helmets = bool(getattr(config, "career_ai_helmets", True))
             config.career_ai_suits = bool(getattr(config, "career_ai_suits", True))
         config.random_fallback_career_ai = config.career_ai_paint_source != "off"
+        if "last_seen_version" in raw:
+            config.last_seen_version = str(getattr(config, "last_seen_version", "") or "").strip()
+        else:
+            # Saved by 7.5.0 or older, which did not record it: show what is new since then.
+            config.last_seen_version = WHATS_NEW_LEGACY_LAST_SEEN_VERSION
         return config
+    def save_last_seen_version(self, version: str) -> None:
+        """Store the last version whose "What's new" was seen, without touching any other setting."""
+        raw = self._read_raw()
+        if raw is None:
+            if self.path.exists():
+                raise RuntimeError(f"{self.path} could not be read, so the seen version was not saved over it.")
+            raw = {}
+        raw["last_seen_version"] = str(version or "").strip()
+        self._write_raw(raw)
     def save(self, config: AppConfig) -> None:
         safe = replace(config)
         enforce_hidden_tp_speed_modes(safe)
@@ -27713,6 +28035,7 @@ class ConfigStore:
         safe.career_ai_suits = bool(getattr(safe, "career_ai_suits", True))
         # 7.5.0 reads only this switch; keep it in step so a downgrade still works.
         safe.random_fallback_career_ai = safe.career_ai_paint_source != "off"
+        safe.last_seen_version = str(getattr(safe, "last_seen_version", "") or "").strip()
         self._write_raw(asdict(safe))
 class BoundedLogQueue:
     def __init__(self, maxlen: int = LOG_QUEUE_LIMIT) -> None:
@@ -30827,10 +31150,23 @@ class DownloaderUI:
         self.create_session_car_thumbnails_var = tk.BooleanVar(
             value=bool(getattr(self.config, "create_session_car_thumbnails", False))
         )
-        self.random_career_ai_var = tk.BooleanVar(value=bool(getattr(self.config, "random_fallback_career_ai", True)))
+        initial_career_source = normalize_career_ai_paint_source(getattr(self.config, "career_ai_paint_source", "random"))
+        self.career_ai_paint_source_var = tk.StringVar(value=initial_career_source)
+        # Kept in step with the paint source (on = anything but Off) for older code paths.
+        self.random_career_ai_var = tk.BooleanVar(value=initial_career_source != "off")
+        self.career_ai_helmets_var = tk.BooleanVar(value=bool(getattr(self.config, "career_ai_helmets", True)))
+        self.career_ai_suits_var = tk.BooleanVar(value=bool(getattr(self.config, "career_ai_suits", True)))
         self.career_ai_keep_random_var = tk.BooleanVar(value=bool(getattr(self.config, "career_ai_keep_random_liveries", True)))
         self.career_ai_collection_sources_var = tk.StringVar(value=str(getattr(self.config, "career_ai_collection_sources", "") or ""))
         self.career_ai_collection_repeat_var = tk.BooleanVar(value=bool(getattr(self.config, "career_ai_collection_repeat", True)))
+        self.career_ai_summary_var = tk.StringVar(value="")
+        self.career_ai_collection_check_var = tk.StringVar(value="")
+        self.easy_random_source_summary_var = tk.StringVar(value="")
+        self._career_ai_collection_widgets: list[object] = []
+        self._career_ai_option_widgets: list[object] = []
+        self._career_ai_check_buttons: list[object] = []
+        self._whats_new_pending = False
+        self._whats_new_window = None
         self.replay_name_preview_var = tk.StringVar(value="")
         self.replay_name_template_var.trace_add("write", lambda *_args: self.update_replay_name_preview())
         self.manage_cloud_sync_var = tk.BooleanVar(value=bool(getattr(self.config, "manage_cloud_sync", False)))
@@ -30906,13 +31242,17 @@ class DownloaderUI:
             value=bool(getattr(self.config, "tp_collection_pool_repeat_when_strict", False))
             and not bool(getattr(self.config, "tp_collection_pool_allow_showroom_fallback", True))
         )
+        self.tp_collection_pool_leftover_var = tk.StringVar(
+            value=tp_collection_pool_mode_from_flags(
+                self.tp_collection_pool_allow_showroom_var.get(), self.tp_collection_pool_repeat_var.get()
+            )
+        )
         self.tp_collection_pool_summary_var = tk.StringVar(value="No Trading Paints collections selected.")
         self.tp_connect_button_var = tk.StringVar(value="Browserless")
         self._quick_start_nav_refresh: Callable[[], None] | None = None
-        self.quick_start_tp_confirm_button = None
-        self.quick_start_tp_disconnect_button = None
-        self.quick_start_tp_status_label = None
-        self.online_section_state_var = tk.StringVar(value="OFF")
+        self.online_section_state_var = tk.StringVar(value="")
+        self.random_local_mode_note_var = tk.StringVar(value="")
+        self._tp_online_only_widgets: list[object] = []
         self.showroom_download_car_var = tk.StringVar(value="")
         self.showroom_collection_sources_var = tk.StringVar(value="")
         self.showroom_download_count_var = tk.IntVar(value=5)
@@ -31076,6 +31416,8 @@ class DownloaderUI:
         self.root.after(150, self._drain_logs)
         self.root.after(600, self._poll_service)
         self.root.after(850, self.show_quick_start_if_needed)
+        self.root.after(1200, self.show_whats_new_if_needed)
+        self.root.bind("<Map>", self._on_root_mapped, add="+")
         self.root.after(900, self._start_trading_paints_check)
         self.root.after(TP_SHOWROOM_STARTUP_SCAN_DELAY_MS, self._start_tp_showroom_mapping_startup_scan)
         if self.config.start_minimized and self._launched_from_autostart:
@@ -31319,6 +31661,182 @@ class DownloaderUI:
             return False
         return 0.0 < (last - first) < 0.999
 
+    def _build_random_target_boxes(self, parent) -> object:
+        """The Random cars / helmets / suits boxes, shared by the Random tab, Easy mode and Quick Start."""
+        ttk = self.ttk
+        row = ttk.Frame(parent)
+        boxes = (
+            ("Random cars", self.random_real_var, self.random_ai_var, self.on_random_fallback_targets_changed),
+            ("Random helmets", self.random_helmets_real_var, self.random_helmets_ai_var, self.on_setting_changed),
+            ("Random suits", self.random_suits_real_var, self.random_suits_ai_var, self.on_setting_changed),
+        )
+        for index, (title, real_var, ai_var, command) in enumerate(boxes):
+            box = ttk.LabelFrame(row, text=title, padding=8)
+            box.pack(side="left", padx=(0, 6) if index < len(boxes) - 1 else 0, anchor="n")
+            ttk.Checkbutton(box, text="Real drivers", variable=real_var, command=command).pack(anchor="w")
+            ttk.Checkbutton(box, text="AI", variable=ai_var, command=command).pack(anchor="w", pady=(4, 0))
+        return row
+
+    def _build_career_ai_controls(self, parent, *, wraplength: int, full: bool, fixed_paint_hint: str) -> None:
+        """The Career Mode AI choice, bound to the shared variables.
+
+        full=True is the Random tab layout with every option; the compact layout (Easy
+        mode, Quick Start) has the choice, the career collections and the keep switch.
+        """
+        ttk = self.ttk
+        parent.columnconfigure(0, weight=1)
+        choices = ttk.Frame(parent)
+        choices.grid(row=0, column=0, sticky="nw")
+        ttk.Label(choices, text="What should Career AI drivers get?", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        for value, label in CAREER_AI_PAINT_SOURCE_CHOICES:
+            ttk.Radiobutton(
+                choices,
+                text=label,
+                value=value,
+                variable=self.career_ai_paint_source_var,
+                command=self.on_setting_changed,
+            ).pack(anchor="w", pady=(4, 0))
+            if value == "collections":
+                ttk.Label(
+                    choices,
+                    text=CAREER_AI_COLLECTIONS_ONLY_HINT,
+                    foreground="#555555",
+                    justify="left",
+                    wraplength=wraplength,
+                ).pack(anchor="w", padx=(22, 0), pady=(2, 0))
+        ttk.Label(
+            choices,
+            textvariable=self.career_ai_summary_var,
+            foreground="#555555",
+            justify="left",
+            wraplength=wraplength,
+        ).pack(anchor="w", pady=(8, 0))
+
+        if full:
+            # Two columns: the choice on the left, its options on the right.
+            parent.columnconfigure(0, weight=0)
+            parent.columnconfigure(1, weight=1)
+            side = ttk.Frame(parent)
+            side.grid(row=0, column=1, sticky="nw", padx=(28, 0))
+            side.columnconfigure(0, weight=1)
+        else:
+            side = parent
+        collections = ttk.Frame(side)
+        collections.columnconfigure(0, weight=1)
+        ttk.Label(collections, text="Career collections (Trading Paints IDs or URLs):").grid(row=0, column=0, columnspan=3, sticky="w")
+        entry = ttk.Entry(collections, textvariable=self.career_ai_collection_sources_var, width=28 if full else 30)
+        entry.grid(row=1, column=0, sticky="ew", pady=(2, 0))
+        entry.bind("<Return>", lambda _e: self.on_career_ai_collections_changed())
+        entry.bind("<FocusOut>", lambda _e: self.on_career_ai_collections_changed())
+        self._career_ai_collection_widgets.append(entry)
+        collections.grid(row=1 if not full else 0, column=0, sticky="ew", pady=(8, 0) if not full else 0)
+
+        keep = ttk.Checkbutton(
+            side,
+            text="Keep each driver's paint for the whole career",
+            variable=self.career_ai_keep_random_var,
+            command=self.on_setting_changed,
+        )
+        self._career_ai_option_widgets.append(keep)
+        hint = ttk.Label(side, text=fixed_paint_hint, foreground="#555555", justify="left", wraplength=wraplength)
+        if not full:
+            keep.grid(row=2, column=0, sticky="w", pady=(8, 0))
+            hint.grid(row=3, column=0, sticky="w", pady=(6, 0))
+            return
+
+        browse = ttk.Button(collections, text="Browse TP collections", command=self.open_tp_collections_page)
+        browse.grid(row=1, column=1, sticky="w", padx=(8, 0), pady=(2, 0))
+        check = ttk.Button(collections, text="Check collections", command=self.check_career_ai_collections)
+        check.grid(row=1, column=2, sticky="w", padx=(8, 0), pady=(2, 0))
+        self._career_ai_collection_widgets.append(check)
+        self._career_ai_check_buttons.append(check)
+        repeat = ttk.Checkbutton(
+            collections,
+            text="Reuse collection paints when there are more drivers than paints",
+            variable=self.career_ai_collection_repeat_var,
+            command=self.on_setting_changed,
+        )
+        repeat.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self._career_ai_collection_widgets.append(repeat)
+        ttk.Label(
+            collections,
+            textvariable=self.career_ai_collection_check_var,
+            foreground="#555555",
+            justify="left",
+            wraplength=wraplength + 100,
+        ).grid(row=3, column=0, columnspan=3, sticky="w")
+
+        options = ttk.Frame(side)
+        options.grid(row=1, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(options, text="Also give career drivers:").pack(side="left")
+        for text, variable in (("Helmets", self.career_ai_helmets_var), ("Suits", self.career_ai_suits_var)):
+            switch = ttk.Checkbutton(options, text=text, variable=variable, command=self.on_setting_changed)
+            switch.pack(side="left", padx=(10, 0))
+            self._career_ai_option_widgets.append(switch)
+        keep.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        hint.grid(row=3, column=0, sticky="w", pady=(10, 0))
+
+    def _refresh_career_ai_controls(self) -> None:
+        mode = normalize_career_ai_paint_source(self.career_ai_paint_source_var.get())
+        if self.career_ai_paint_source_var.get() != mode:
+            self.career_ai_paint_source_var.set(mode)
+        if bool(self.random_career_ai_var.get()) != (mode != "off"):
+            self.random_career_ai_var.set(mode != "off")
+        collections_on = career_ai_paint_source_uses_collections(mode)
+        busy = "check_career_collections" in self.__dict__.get("_ui_tasks_in_progress", set())
+        # Quick Start builds its own copy of these controls; forget them once it closes.
+        for widgets in (self._career_ai_collection_widgets, self._career_ai_option_widgets, self._career_ai_check_buttons):
+            widgets[:] = [widget for widget in widgets if self._widget_exists(widget)]
+        for widget in self._career_ai_collection_widgets:
+            enabled = collections_on and not (busy and widget in self._career_ai_check_buttons)
+            try:
+                widget.state(["!disabled"] if enabled else ["disabled"])
+            except Exception:
+                pass
+        for widget in self._career_ai_option_widgets:
+            try:
+                widget.state(["!disabled"] if mode != "off" else ["disabled"])
+            except Exception:
+                pass
+        collection_count = len(parse_tp_collection_ids_from_text(self.career_ai_collection_sources_var.get()))
+        self.career_ai_summary_var.set(
+            career_ai_paint_source_summary(mode, collection_count, self.tp_fallback_mode_var.get())
+        )
+
+    @staticmethod
+    def _widget_exists(widget) -> bool:
+        try:
+            return bool(widget.winfo_exists())
+        except Exception:
+            return False
+
+    def check_career_ai_collections(self) -> None:
+        """Look up what the career collections hold, off the Tk thread."""
+        self.on_career_ai_collections_changed()
+        collection_ids = parse_tp_collection_ids_from_text(self.career_ai_collection_sources_var.get())
+        if not collection_ids:
+            self.career_ai_collection_check_var.set("Add a collection ID or URL first.")
+            return
+        self.career_ai_collection_check_var.set("Checking the career collections…")
+        for button in self._career_ai_check_buttons:
+            try:
+                button.state(["disabled"])
+            except Exception:
+                pass
+
+        def _work() -> str:
+            summaries = summarize_tp_collections(collection_ids)
+            return format_tp_collection_summary(summaries)
+
+        def _done(result: object, error: BaseException | None) -> None:
+            if error is not None:
+                self.career_ai_collection_check_var.set(f"Could not check the collections: {error}")
+            else:
+                self.career_ai_collection_check_var.set(str(result or "No paints found in these collections."))
+            self._refresh_career_ai_controls()
+
+        self._run_ui_task("check_career_collections", "Career collection check", _work, _done)
+
     def _build_ui(self) -> None:
         ttk = self.ttk
         root = self.root
@@ -31519,6 +32037,7 @@ class DownloaderUI:
         ttk.Button(general_actions, text="Paint folder", command=self.open_paint_folder).pack(side="left", padx=(8, 0))
         ttk.Button(general_actions, text="Check updates", command=self.check_updates_now).pack(side="left", padx=(8, 0))
         ttk.Button(general_actions, text="Install update", command=self.download_and_install_update).pack(side="left", padx=(8, 0))
+        ttk.Button(general_actions, text="What's new", command=lambda: self.open_whats_new_dialog()).pack(side="left", padx=(8, 0))
 
         general_settings = ttk.Frame(general_page)
         general_settings.grid(row=1, column=0, sticky="ew", pady=(10, 0))
@@ -31531,8 +32050,11 @@ class DownloaderUI:
         prefs.columnconfigure(0, weight=1)
         prefs.columnconfigure(1, weight=1)
         ttk.Label(prefs, text="Interface mode", font=("Segoe UI", 9, "bold"), foreground="#0b63b6").grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Radiobutton(prefs, text="Easy mode", value="easy", variable=self.ui_mode_var, command=self.on_ui_mode_changed).grid(row=1, column=0, sticky="w")
-        ttk.Radiobutton(prefs, text="Advanced mode", value="advanced", variable=self.ui_mode_var, command=self.on_ui_mode_changed).grid(row=1, column=1, sticky="w", padx=(12, 0))
+        ui_mode_row = ttk.Frame(prefs)
+        ui_mode_row.grid(row=1, column=0, columnspan=2, sticky="w")
+        ttk.Radiobutton(ui_mode_row, text="Easy mode", value="easy", variable=self.ui_mode_var, command=self.on_ui_mode_changed).pack(side="left")
+        ttk.Radiobutton(ui_mode_row, text="Advanced mode", value="advanced", variable=self.ui_mode_var, command=self.on_ui_mode_changed).pack(side="left", padx=(12, 0))
+        ttk.Button(ui_mode_row, text="Run Quick Start again…", command=lambda: self.open_quick_start_wizard(force=True)).pack(side="left", padx=(16, 0))
         ttk.Label(
             prefs,
             text="Easy mode keeps only the simple screen visible. Advanced mode shows Session, AI, Random, Showroom, and Logs tabs. You can switch back and forth at any time.",
@@ -31551,20 +32073,21 @@ class DownloaderUI:
         ttk.Separator(prefs, orient="horizontal").grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 8))
         ttk.Label(prefs, text="Session", font=("Segoe UI", 9, "bold"), foreground="#0b63b6").grid(row=9, column=0, columnspan=2, sticky="w")
         ttk.Checkbutton(prefs, text="Update my own paints", variable=self.sync_my_livery_var, command=self.on_setting_changed).grid(row=10, column=0, sticky="w")
-        ttk.Checkbutton(prefs, text="Keep my livery locally", variable=self.keep_my_livery_var, command=self.on_setting_changed).grid(row=10, column=1, sticky="w", padx=(12, 0))
-        ttk.Checkbutton(prefs, text="Delete live session paints", variable=self.cleanup_on_exit_var, command=self.on_setting_changed).grid(row=11, column=0, sticky="w")
+        ttk.Checkbutton(prefs, text="Keep my own paint locally", variable=self.keep_my_livery_var, command=self.on_setting_changed).grid(row=10, column=1, sticky="w", padx=(12, 0))
+        ttk.Checkbutton(prefs, text="Delete live session paints when the session ends", variable=self.cleanup_on_exit_var, command=self.on_setting_changed).grid(row=11, column=0, sticky="w")
+        ttk.Checkbutton(prefs, text="Clear old driver paints before fetching", variable=self.cleanup_before_fetch_var, command=self.on_setting_changed).grid(row=11, column=1, sticky="w", padx=(12, 0))
         ttk.Checkbutton(
             prefs,
             text="Do not apply random paints in team events",
             variable=self.disable_random_in_team_events_var,
             command=self.on_setting_changed,
-        ).grid(row=11, column=1, sticky="w", padx=(12, 0))
+        ).grid(row=12, column=0, sticky="w", pady=(2, 0))
         ttk.Checkbutton(
             prefs,
             text="Do not apply random paints to myself",
             variable=self.disable_random_for_local_user_var,
             command=self.on_setting_changed,
-        ).grid(row=12, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        ).grid(row=12, column=1, sticky="w", padx=(12, 0), pady=(2, 0))
         ttk.Label(prefs, text="Team driver fallback", font=("Segoe UI", 9, "bold"), foreground="#0b63b6").grid(row=13, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Checkbutton(
             prefs,
@@ -31654,7 +32177,7 @@ class DownloaderUI:
         ).grid(row=9, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Checkbutton(
             perf,
-            text="Give timed-out online fallbacks one final online retry before local fallback",
+            text="Give a timed-out online random paint one more online try before using the local pool",
             variable=self.tp_retry_timed_out_fallbacks_indefinitely_var,
             command=self.on_setting_changed,
         ).grid(row=10, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -31877,11 +32400,11 @@ class DownloaderUI:
         self.ai_roster_member_id_entry.bind("<FocusOut>", lambda _e: self._refresh_ai_roster_member_id_summary())
         ttk.Button(ai_member_row, text="OK", command=self.save_ai_roster_member_id).pack(side="left", padx=(8, 0))
         ttk.Label(ai_sync, textvariable=self.ai_roster_member_id_summary_var, foreground="#555555", justify="left", wraplength=300).pack(anchor="w", pady=(6, 0))
-        ai_collection_random = ttk.LabelFrame(ai_page, text="TP collection roster random fallback", padding=10)
+        ai_collection_random = ttk.LabelFrame(ai_page, text="Random paints on TP collection rosters", padding=10)
         ai_collection_random.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         ttk.Label(
             ai_collection_random,
-            text="When the active AI roster is a synced Trading Paints collection, keep these enabled to avoid replacing collection paints with random fallback assets.",
+            text="When the active AI roster is a synced Trading Paints collection, keep these enabled so random paints never replace collection paints. Career Mode AI use their own setting in the Random tab.",
             foreground="#555555",
             justify="left",
             wraplength=700,
@@ -31919,105 +32442,84 @@ class DownloaderUI:
         ttk.Button(ai_folder_row, text="AI livery folder", command=self.open_ai_livery_folder).pack(side="left", padx=(8, 0))
 
         random_page.columnconfigure(0, weight=1)
-        random_top = ttk.LabelFrame(random_page, text="Step 1 • Who should get fallback paints?", padding=10)
+        random_top = ttk.LabelFrame(random_page, text="Step 1 • Who gets random paints?", padding=10)
         random_top.grid(row=0, column=0, sticky="ew")
         ttk.Label(
             random_top,
-            text="Use these options if a driver does not have a usable Trading Paints paint. In that case, the app can assign a random car, helmet, and/or suit, depending on what you enable below.",
-            foreground="#0b63b6",
+            text="When a driver has no usable Trading Paints paint, the app can give them a random car, helmet and/or suit. Tick who should get one.",
+            foreground="#555555",
             justify="left",
-            wraplength=920,
+            wraplength=760,
         ).pack(anchor="w")
-        target_row = ttk.Frame(random_top)
-        target_row.pack(anchor="w", pady=(8, 0))
+        self._build_random_target_boxes(random_top).pack(anchor="w", pady=(8, 0))
+        ttk.Label(
+            random_top,
+            text="Career Mode AI drivers have their own choice in the next box.",
+            foreground="#555555",
+            justify="left",
+            wraplength=760,
+        ).pack(anchor="w", pady=(6, 0))
 
-        cars_box = ttk.LabelFrame(target_row, text="Random cars", padding=8)
-        cars_box.pack(side="left", padx=(0, 6), anchor="n")
-        ttk.Checkbutton(
-            cars_box,
-            text="Real Drivers",
-            variable=self.random_real_var,
-            command=self.on_random_fallback_targets_changed,
-        ).pack(anchor="w")
-        ttk.Checkbutton(
-            cars_box,
-            text="AI",
-            variable=self.random_ai_var,
-            command=self.on_random_fallback_targets_changed,
-        ).pack(anchor="w", pady=(4, 0))
+        self.random_career_frame = ttk.LabelFrame(random_page, text="Career Mode AI (iRacing Career races)", padding=10)
+        self.random_career_frame.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        self._build_career_ai_controls(
+            self.random_career_frame,
+            wraplength=340,
+            full=True,
+            fixed_paint_hint="To give one driver a specific paint: Session tab → Driver fixed paints.",
+        )
 
-        helmets_box = ttk.LabelFrame(target_row, text="Random helmets", padding=8)
-        helmets_box.pack(side="left", padx=(0, 6), anchor="n")
-        ttk.Checkbutton(
-            helmets_box,
-            text="Real Drivers",
-            variable=self.random_helmets_real_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w")
-        ttk.Checkbutton(
-            helmets_box,
-            text="AI",
-            variable=self.random_helmets_ai_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w", pady=(4, 0))
+        self.source_pref_frame = ttk.LabelFrame(random_page, text="Step 2 • Where do random paints come from?", padding=10)
+        self.source_pref_frame.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        ttk.Radiobutton(
+            self.source_pref_frame,
+            text="Online (recommended)",
+            value="Online",
+            variable=self.tp_fallback_mode_var,
+            command=self.on_tp_fallback_mode_changed,
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            self.source_pref_frame,
+            text="Random paints from the Trading Paints public showroom. Your local pool is the backup.",
+            foreground="#555555",
+        ).grid(row=0, column=1, sticky="w", padx=(12, 0))
+        ttk.Radiobutton(
+            self.source_pref_frame,
+            text="Local",
+            value="Local",
+            variable=self.tp_fallback_mode_var,
+            command=self.on_tp_fallback_mode_changed,
+        ).grid(row=1, column=0, sticky="w", pady=(4, 0))
+        ttk.Label(
+            self.source_pref_frame,
+            text="Only paints already saved in your local random pool (no showroom downloads).",
+            foreground="#555555",
+        ).grid(row=1, column=1, sticky="w", padx=(12, 0), pady=(4, 0))
 
-        suits_box = ttk.LabelFrame(target_row, text="Random suits", padding=8)
-        suits_box.pack(side="left", anchor="n")
-        ttk.Checkbutton(
-            suits_box,
-            text="Real Drivers",
-            variable=self.random_suits_real_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w")
-        ttk.Checkbutton(
-            suits_box,
-            text="AI",
-            variable=self.random_suits_ai_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w", pady=(4, 0))
+        self.online_mode_frame = ttk.LabelFrame(random_page, text="Step 3 • Showroom, collection pool and local pool", padding=10)
+        self.online_mode_frame.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        self.online_mode_frame.columnconfigure(0, weight=1)
+        self.online_state_label = ttk.Label(
+            self.online_mode_frame,
+            textvariable=self.online_section_state_var,
+            font=("Segoe UI", 9, "bold"),
+            foreground="#555555",
+            justify="left",
+            wraplength=760,
+        )
+        self.online_state_label.grid(row=0, column=0, sticky="w")
+        self.random_local_mode_note_label = ttk.Label(
+            self.online_mode_frame,
+            textvariable=self.random_local_mode_note_var,
+            foreground="#555555",
+            justify="left",
+            wraplength=760,
+        )
+        self.random_local_mode_note_label.grid(row=1, column=0, sticky="w", pady=(2, 0))
 
-        career_box = ttk.LabelFrame(target_row, text="Career Mode AI", padding=8)
-        career_box.pack(side="left", padx=(6, 0), anchor="n")
-        ttk.Checkbutton(
-            career_box,
-            text="Random paints",
-            variable=self.random_career_ai_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w")
-        ttk.Checkbutton(
-            career_box,
-            text="Keep each driver's paint",
-            variable=self.career_ai_keep_random_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w", pady=(4, 0))
-        ttk.Label(career_box, text="Career collections (IDs or URLs):").pack(anchor="w", pady=(6, 0))
-        career_collections_entry = ttk.Entry(career_box, textvariable=self.career_ai_collection_sources_var, width=34)
-        career_collections_entry.pack(anchor="w", pady=(2, 0))
-        career_collections_entry.bind("<Return>", lambda _e: self.on_career_ai_collections_changed())
-        career_collections_entry.bind("<FocusOut>", lambda _e: self.on_career_ai_collections_changed())
-        ttk.Checkbutton(
-            career_box,
-            text="Repeat collection paints when they run out",
-            variable=self.career_ai_collection_repeat_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w", pady=(4, 0))
-
-        self.source_pref_frame = ttk.LabelFrame(random_page, text="Step 2 • Preferred source", padding=10)
-        self.source_pref_frame.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-        source_row = ttk.Frame(self.source_pref_frame)
-        source_row.pack(anchor="w")
-        ttk.Radiobutton(source_row, text="Local", value="Local", variable=self.tp_fallback_mode_var, command=self.on_tp_fallback_mode_changed).pack(side="left")
-        ttk.Radiobutton(source_row, text="Online", value="Online", variable=self.tp_fallback_mode_var, command=self.on_tp_fallback_mode_changed).pack(side="left", padx=(12, 0))
-
-        self.online_mode_frame = ttk.LabelFrame(random_page, text="Step 3 • Public showroom", padding=10)
-        self.online_mode_frame.grid(row=2, column=0, sticky="ew", pady=(10, 0))
-        self.online_mode_frame.columnconfigure(0, weight=2)
-        self.online_mode_frame.columnconfigure(1, weight=1)
-        online_left = ttk.Frame(self.online_mode_frame)
-        online_left.grid(row=0, column=0, sticky="nw", padx=(0, 10))
-        online_left.columnconfigure(0, weight=1)
-        self.tp_showroom_sources_frame = ttk.LabelFrame(online_left, text="Showroom source", padding=8)
-        self.tp_showroom_sources_frame.grid(row=0, column=0, sticky="ew")
+        self.tp_showroom_sources_frame = ttk.LabelFrame(self.online_mode_frame, text="Showroom sources (Online only)", padding=8)
+        self.tp_showroom_sources_frame.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        self.tp_showroom_sources_frame.columnconfigure(0, weight=1)
         source_options_row = ttk.Frame(self.tp_showroom_sources_frame)
         source_options_row.grid(row=0, column=0, sticky="w")
         self.tp_showroom_source_checkbuttons = {}
@@ -32030,16 +32532,75 @@ class DownloaderUI:
             )
             check.pack(side="left", padx=(0, 14))
             self.tp_showroom_source_checkbuttons[source] = check
-        ttk.Label(self.tp_showroom_sources_frame, textvariable=self.tp_showroom_source_summary_var, justify="left", foreground="#555555", wraplength=620).grid(row=1, column=0, sticky="w", pady=(4, 0))
-        online_left_actions = ttk.Frame(online_left)
-        online_left_actions.grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Button(online_left_actions, text="Showroom", command=self.open_tp_showroom).pack(side="left")
-        ttk.Button(online_left_actions, text="RandomPool", command=self.open_random_pool_folder).pack(side="left", padx=(8, 0))
-        self.local_pool_frame = ttk.LabelFrame(online_left, text="Local random paints pool", padding=10)
-        self.local_pool_frame.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+            self._tp_online_only_widgets.append(check)
+        ttk.Button(source_options_row, text="Open TP showroom", command=self.open_tp_showroom).pack(side="left", padx=(6, 0))
+        ttk.Label(self.tp_showroom_sources_frame, textvariable=self.tp_showroom_source_summary_var, justify="left", foreground="#555555", wraplength=760).grid(row=1, column=0, sticky="w", pady=(4, 0))
+
+        collection_pool_box = ttk.LabelFrame(self.online_mode_frame, text="Collection pool (Online only, not used for Career Mode AI)", padding=8)
+        collection_pool_box.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        collection_pool_box.columnconfigure(0, weight=1)
+        ttk.Label(
+            collection_pool_box,
+            text="Optional. Add Trading Paints collection IDs or URLs: drivers without a paint get one from these collections first. Paints are saved on this PC as they are used.",
+            justify="left",
+            foreground="#555555",
+            wraplength=760,
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        collection_list_side = ttk.Frame(collection_pool_box)
+        collection_list_side.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
+        collection_list_side.columnconfigure(0, weight=1)
+        collection_list_side.rowconfigure(1, weight=1)
+        collection_entry_row = ttk.Frame(collection_list_side)
+        collection_entry_row.grid(row=0, column=0, sticky="ew")
+        collection_entry_row.columnconfigure(0, weight=1)
+        self.tp_collection_pool_entry = ttk.Entry(collection_entry_row, textvariable=self.tp_collection_pool_input_var)
+        self.tp_collection_pool_entry.grid(row=0, column=0, sticky="ew")
+        self.tp_collection_pool_entry.bind("<Return>", lambda _e: self.add_tp_collection_pool_source())
+        collection_add_button = ttk.Button(collection_entry_row, text="Add", command=self.add_tp_collection_pool_source)
+        collection_add_button.grid(row=0, column=1, sticky="e", padx=(8, 0))
+        collection_list_frame = ttk.Frame(collection_list_side)
+        collection_list_frame.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
+        collection_list_frame.columnconfigure(0, weight=1)
+        collection_list_frame.rowconfigure(0, weight=1)
+        self.tp_collection_pool_listbox = self.tk.Listbox(collection_list_frame, height=4, width=36, selectmode="extended", exportselection=False)
+        self.tp_collection_pool_listbox.grid(row=0, column=0, sticky="nsew")
+        collection_list_scroll = ttk.Scrollbar(collection_list_frame, orient="vertical", command=self.tp_collection_pool_listbox.yview)
+        collection_list_scroll.grid(row=0, column=1, sticky="ns")
+        self.tp_collection_pool_listbox.configure(yscrollcommand=collection_list_scroll.set)
+        self.tp_collection_pool_listbox.bind("<Delete>", lambda _e: self.remove_selected_tp_collection_pool_sources())
+        self._sync_tp_collection_pool_listbox_from_var()
+        collection_leftover_box = ttk.Frame(collection_pool_box)
+        collection_leftover_box.grid(row=1, column=1, sticky="nw", padx=(16, 0), pady=(6, 0))
+        ttk.Label(collection_leftover_box, text="When the collections can't cover a driver:", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        for leftover_mode, leftover_label in TP_COLLECTION_POOL_LEFTOVER_CHOICES:
+            leftover_radio = ttk.Radiobutton(
+                collection_leftover_box,
+                text=leftover_label,
+                value=leftover_mode,
+                variable=self.tp_collection_pool_leftover_var,
+                command=self.on_tp_collection_pool_leftover_changed,
+            )
+            leftover_radio.pack(anchor="w", pady=(4, 0))
+            self._tp_online_only_widgets.append(leftover_radio)
+        collection_pool_actions = ttk.Frame(collection_pool_box)
+        collection_pool_actions.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        collection_remove_button = ttk.Button(collection_pool_actions, text="Remove selected", command=self.remove_selected_tp_collection_pool_sources)
+        collection_remove_button.pack(side="left")
+        collection_clear_button = ttk.Button(collection_pool_actions, text="Clear list", command=self.clear_tp_collection_pool_sources)
+        collection_clear_button.pack(side="left", padx=(8, 0))
+        ttk.Button(collection_pool_actions, text="Browse TP collections", command=self.open_tp_collections_page).pack(side="left", padx=(8, 0))
+        ttk.Button(collection_pool_actions, text="Open cache folder", command=self.open_tp_collection_pool_folder).pack(side="left", padx=(8, 0))
+        ttk.Button(collection_pool_actions, text="Clean cache...", command=self.clean_tp_collection_pool_now).pack(side="left", padx=(8, 0))
+        self._tp_online_only_widgets.extend(
+            [self.tp_collection_pool_entry, collection_add_button, self.tp_collection_pool_listbox, collection_remove_button, collection_clear_button]
+        )
+        ttk.Label(collection_pool_box, textvariable=self.tp_collection_pool_summary_var, justify="left", foreground="#555555", wraplength=760).grid(row=3, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        self.local_pool_frame = ttk.LabelFrame(self.online_mode_frame, text="Local random paints pool (used by Local, and as the Online backup)", padding=10)
+        self.local_pool_frame.grid(row=4, column=0, sticky="ew", pady=(8, 0))
         self.local_pool_frame.columnconfigure(0, weight=1)
         self.local_pool_frame.columnconfigure(3, weight=1)
-        ttk.Label(self.local_pool_frame, text="Keeps extra local paints the app can reuse later when a driver or AI has no TP paint. This still matters even if you prefer Online.", foreground="#176d2b", justify="left", wraplength=620).grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(self.local_pool_frame, text="Keeps extra paints on this PC that the app can reuse when a driver or AI has no Trading Paints paint. This still matters if you prefer Online.", foreground="#555555", justify="left", wraplength=760).grid(row=0, column=0, columnspan=4, sticky="w")
         ttk.Checkbutton(self.local_pool_frame, text="Recycle downloaded TP car paints into the local random pool", variable=self.keep_tp_pool_var, command=self.on_setting_changed).grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(self.local_pool_frame, text="Max size (GB)").grid(row=1, column=2, sticky="e", pady=(8, 0), padx=(12, 6))
         self.random_pool_size_spin = ttk.Spinbox(self.local_pool_frame, from_=1, to=500, increment=1, width=6, textvariable=self.random_pool_size_gb_var, command=self.on_random_pool_size_changed)
@@ -32063,69 +32624,13 @@ class DownloaderUI:
         self.random_pool_suit_size_spin.pack(side="left", padx=(6, 0))
         self.random_pool_suit_size_spin.bind("<FocusOut>", lambda _e: self.on_random_pool_category_sizes_changed())
         self.random_pool_suit_size_spin.bind("<Return>", lambda _e: self.on_random_pool_category_sizes_changed())
-        ttk.Label(self.local_pool_frame, text="The three category caps are normalized automatically so their combined size stays inside the total pool size above.", foreground="#666666", justify="left", wraplength=620).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
-        ttk.Label(self.local_pool_frame, textvariable=self.random_pool_summary_var, justify="left", foreground="#555555", wraplength=620).grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        ttk.Label(self.local_pool_frame, text="The three category caps are adjusted automatically so together they stay inside the total pool size above.", foreground="#555555", justify="left", wraplength=760).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Label(self.local_pool_frame, textvariable=self.random_pool_summary_var, justify="left", foreground="#555555", wraplength=760).grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
         local_pool_actions = ttk.Frame(self.local_pool_frame)
         local_pool_actions.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(10, 0))
         ttk.Button(local_pool_actions, text="Open pool", command=self.open_random_pool_folder).pack(side="left")
         ttk.Button(local_pool_actions, text="Clean pool now", command=self.clean_random_pool_now).pack(side="left", padx=(8, 0))
         ttk.Button(local_pool_actions, text="Rebuild from current files", command=self.rebuild_random_pool_now).pack(side="left", padx=(8, 0))
-        online_right = ttk.Frame(self.online_mode_frame)
-        online_right.grid(row=0, column=1, sticky="ne", padx=(10, 0))
-        online_right.columnconfigure(0, weight=1)
-        online_right.rowconfigure(1, weight=1)
-        self.online_state_label = ttk.Label(online_right, textvariable=self.online_section_state_var, font=("Segoe UI", 10, "bold"), foreground="#b00020")
-        self.online_state_label.grid(row=0, column=0, sticky="e")
-        collection_pool_box = ttk.LabelFrame(online_right, text="Collection pool", padding=8)
-        collection_pool_box.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
-        collection_pool_box.columnconfigure(0, weight=1)
-        collection_pool_box.rowconfigure(2, weight=1)
-        ttk.Label(
-            collection_pool_box,
-            text="Add Trading Paints collection IDs or URLs. The app tries this list first and caches paints locally per collection as they are used.",
-            justify="left",
-            foreground="#555555",
-            wraplength=430,
-        ).grid(row=0, column=0, columnspan=2, sticky="w")
-        collection_entry_row = ttk.Frame(collection_pool_box)
-        collection_entry_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        collection_entry_row.columnconfigure(0, weight=1)
-        self.tp_collection_pool_entry = ttk.Entry(collection_entry_row, textvariable=self.tp_collection_pool_input_var)
-        self.tp_collection_pool_entry.grid(row=0, column=0, sticky="ew")
-        self.tp_collection_pool_entry.bind("<Return>", lambda _e: self.add_tp_collection_pool_source())
-        ttk.Button(collection_entry_row, text="Add", command=self.add_tp_collection_pool_source).grid(row=0, column=1, sticky="e", padx=(8, 0))
-        collection_list_frame = ttk.Frame(collection_pool_box)
-        collection_list_frame.grid(row=2, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
-        collection_list_frame.columnconfigure(0, weight=1)
-        collection_list_frame.rowconfigure(0, weight=1)
-        self.tp_collection_pool_listbox = self.tk.Listbox(collection_list_frame, height=5, selectmode="extended", exportselection=False)
-        self.tp_collection_pool_listbox.grid(row=0, column=0, sticky="nsew")
-        collection_list_scroll = ttk.Scrollbar(collection_list_frame, orient="vertical", command=self.tp_collection_pool_listbox.yview)
-        collection_list_scroll.grid(row=0, column=1, sticky="ns")
-        self.tp_collection_pool_listbox.configure(yscrollcommand=collection_list_scroll.set)
-        self.tp_collection_pool_listbox.bind("<Delete>", lambda _e: self.remove_selected_tp_collection_pool_sources())
-        self._sync_tp_collection_pool_listbox_from_var()
-        ttk.Checkbutton(
-            collection_pool_box,
-            text="Use normal public showroom when selected collections cannot cover a target",
-            variable=self.tp_collection_pool_allow_showroom_var,
-            command=self.on_setting_changed,
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        self.tp_collection_pool_repeat_checkbox = ttk.Checkbutton(
-            collection_pool_box,
-            text="Repeat paints from the selected collections only after they run out",
-            variable=self.tp_collection_pool_repeat_var,
-            command=self.on_setting_changed,
-        )
-        self.tp_collection_pool_repeat_checkbox.grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        collection_pool_actions = ttk.Frame(collection_pool_box)
-        collection_pool_actions.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        ttk.Button(collection_pool_actions, text="Remove selected", command=self.remove_selected_tp_collection_pool_sources).pack(side="left")
-        ttk.Button(collection_pool_actions, text="Clear list", command=self.clear_tp_collection_pool_sources).pack(side="left", padx=(8, 0))
-        ttk.Button(collection_pool_actions, text="Collections", command=self.open_tp_collections_page).pack(side="left", padx=(8, 0))
-        ttk.Button(collection_pool_actions, text="Cache", command=self.open_tp_collection_pool_folder).pack(side="left", padx=(8, 0))
-        ttk.Button(collection_pool_actions, text="Clean cache...", command=self.clean_tp_collection_pool_now).pack(side="left", padx=(8, 0))
-        ttk.Label(collection_pool_box, textvariable=self.tp_collection_pool_summary_var, justify="left", foreground="#555555", wraplength=430).grid(row=6, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         showroom_page.columnconfigure(0, weight=1)
         showroom_page.rowconfigure(1, weight=1)
@@ -32457,16 +32962,17 @@ class DownloaderUI:
         easy_mode_row.pack(anchor="w", pady=(8, 0))
         ttk.Radiobutton(easy_mode_row, text="Easy", value="easy", variable=self.ui_mode_var, command=self.on_ui_mode_changed).pack(side="left")
         ttk.Radiobutton(easy_mode_row, text="Advanced", value="advanced", variable=self.ui_mode_var, command=self.on_ui_mode_changed).pack(side="left", padx=(12, 0))
+        ttk.Button(easy_interface, text="Run Quick Start again…", command=lambda: self.open_quick_start_wizard(force=True)).pack(anchor="w", pady=(8, 0))
 
         easy_general = ttk.LabelFrame(easy_left, text="General", padding=10)
         easy_general.pack(fill="x", pady=(10, 0))
         ttk.Checkbutton(easy_general, text="Start with Windows", variable=self.auto_start_var, command=self.on_setting_changed).pack(anchor="w")
         ttk.Checkbutton(easy_general, text="Keep running in background on close", variable=self.minimize_to_tray_var, command=self.on_setting_changed).pack(anchor="w", pady=(4, 0))
-        ttk.Checkbutton(easy_general, text="Automatically refresh paints", variable=self.auto_refresh_var, command=self.on_setting_changed).pack(anchor="w", pady=(4, 0))
+        ttk.Checkbutton(easy_general, text="Auto refresh paints", variable=self.auto_refresh_var, command=self.on_setting_changed).pack(anchor="w", pady=(4, 0))
 
         easy_safe = ttk.LabelFrame(easy_left, text="Safe defaults", padding=10)
         easy_safe.pack(fill="x", pady=(10, 0))
-        ttk.Checkbutton(easy_safe, text="Clean live session paints on exit", variable=self.cleanup_on_exit_var, command=self.on_setting_changed).pack(anchor="w")
+        ttk.Checkbutton(easy_safe, text="Delete live session paints when the session ends", variable=self.cleanup_on_exit_var, command=self.on_setting_changed).pack(anchor="w")
         ttk.Checkbutton(easy_safe, text="Clear old driver paints before fetching", variable=self.cleanup_before_fetch_var, command=self.on_setting_changed).pack(anchor="w", pady=(4, 0))
         ttk.Checkbutton(easy_safe, text="Update my own paints", variable=self.sync_my_livery_var, command=self.on_setting_changed).pack(anchor="w", pady=(4, 0))
         ttk.Checkbutton(easy_safe, text="Keep my own paint locally", variable=self.keep_my_livery_var, command=self.on_setting_changed).pack(anchor="w", pady=(4, 0))
@@ -32534,65 +33040,35 @@ class DownloaderUI:
         easy_top.grid(row=0, column=0, sticky="ew")
         easy_top.columnconfigure(1, weight=1)
 
-        easy_random = ttk.LabelFrame(easy_top, text="Random fallback", padding=8)
+        easy_random = ttk.LabelFrame(easy_top, text="Random paints", padding=8)
         easy_random.grid(row=0, column=0, sticky="nw", padx=(0, 10))
         ttk.Label(
             easy_random,
-            text="Use these when a driver has no usable Trading Paints paint. The app can fetch a random online paint for that driver instead.",
+            text="When a driver has no usable Trading Paints paint, the app can give them a random one.",
             foreground="#555555",
             justify="left",
-            wraplength=260,
+            wraplength=300,
         ).grid(row=0, column=0, columnspan=3, sticky="w")
-        easy_random_row = ttk.Frame(easy_random)
-        easy_random_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        ttk.Label(
+            easy_random,
+            textvariable=self.easy_random_source_summary_var,
+            foreground="#555555",
+            justify="left",
+            wraplength=300,
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self._build_random_target_boxes(easy_random).grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
-        easy_cars_box = ttk.LabelFrame(easy_random_row, text="Random cars", padding=8)
-        easy_cars_box.pack(side="left", padx=(0, 6), anchor="n")
-        ttk.Checkbutton(
-            easy_cars_box,
-            text="Real Drivers",
-            variable=self.random_real_var,
-            command=self.on_random_fallback_targets_changed,
-        ).pack(anchor="w")
-        ttk.Checkbutton(
-            easy_cars_box,
-            text="AI",
-            variable=self.random_ai_var,
-            command=self.on_random_fallback_targets_changed,
-        ).pack(anchor="w", pady=(4, 0))
-
-        easy_helmets_box = ttk.LabelFrame(easy_random_row, text="Random helmets", padding=8)
-        easy_helmets_box.pack(side="left", padx=(0, 6), anchor="n")
-        ttk.Checkbutton(
-            easy_helmets_box,
-            text="Real Drivers",
-            variable=self.random_helmets_real_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w")
-        ttk.Checkbutton(
-            easy_helmets_box,
-            text="AI",
-            variable=self.random_helmets_ai_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w", pady=(4, 0))
-
-        easy_suits_box = ttk.LabelFrame(easy_random_row, text="Random suits", padding=8)
-        easy_suits_box.pack(side="left", anchor="n")
-        ttk.Checkbutton(
-            easy_suits_box,
-            text="Real Drivers",
-            variable=self.random_suits_real_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w")
-        ttk.Checkbutton(
-            easy_suits_box,
-            text="AI",
-            variable=self.random_suits_ai_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w", pady=(4, 0))
+        self.easy_career_frame = ttk.LabelFrame(easy_random, text="Career Mode AI", padding=8)
+        self.easy_career_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        self._build_career_ai_controls(
+            self.easy_career_frame,
+            wraplength=280,
+            full=False,
+            fixed_paint_hint="To give one driver a specific paint, switch to Advanced → Session.",
+        )
 
         easy_status = ttk.LabelFrame(easy_top, text="Status", padding=8)
-        easy_status.grid(row=0, column=1, sticky="ew")
+        easy_status.grid(row=0, column=1, sticky="new")
         easy_status.columnconfigure(0, weight=1)
         ttk.Label(easy_status, textvariable=self.status_var, font=("Segoe UI", 10, "bold"), foreground="#0b63b6").grid(row=0, column=0, sticky="w")
         ttk.Label(easy_status, textvariable=self.session_summary_var, justify="left").grid(row=1, column=0, sticky="w", pady=(4, 0))
@@ -35198,15 +35674,6 @@ class DownloaderUI:
         except Exception:
             pass
         try:
-            if self.quick_start_tp_confirm_button is not None:
-                self.quick_start_tp_confirm_button.state(["disabled"])
-            if getattr(self, "quick_start_tp_disconnect_button", None) is not None:
-                self.quick_start_tp_disconnect_button.state(["disabled"])
-            if self.quick_start_tp_status_label is not None:
-                self.quick_start_tp_status_label.configure(foreground="#176d2b")
-        except Exception:
-            pass
-        try:
             if callable(self._quick_start_nav_refresh):
                 self._quick_start_nav_refresh()
         except Exception:
@@ -35232,31 +35699,38 @@ class DownloaderUI:
 
     def _refresh_tp_collection_pool_summary(self) -> None:
         collection_ids = parse_tp_collection_ids_from_text(self.tp_collection_pool_sources_var.get())
-        allow_showroom = bool(self.tp_collection_pool_allow_showroom_var.get())
-        repeat_strict = bool(self.tp_collection_pool_repeat_var.get()) and not allow_showroom
-        checkbox = getattr(self, "tp_collection_pool_repeat_checkbox", None)
-        repeat_enabled = bool(collection_ids) and not allow_showroom
-        if not repeat_enabled and self.tp_collection_pool_repeat_var.get():
-            self.tp_collection_pool_repeat_var.set(False)
-            repeat_strict = False
-        if checkbox is not None:
-            try:
-                checkbox.configure(state="normal" if repeat_enabled else "disabled")
-            except Exception:
-                pass
-        if collection_ids:
-            fallback_label = "normal showroom coverage enabled" if allow_showroom else "normal showroom coverage disabled"
-            if allow_showroom:
-                repeat_label = "repeat lock active while showroom fallback stays enabled"
-            elif repeat_strict:
-                repeat_label = "repeats allowed after the selected collections run out"
-            else:
-                repeat_label = "no repeats after the selected collections run out"
-            self.tp_collection_pool_summary_var.set(
-                f"Collection pool active: {', '.join(collection_ids)} ({fallback_label}; {repeat_label}). Cached paints live in {default_tp_collection_pool_dir()}."
+        pool_mode = str(self.tp_collection_pool_leftover_var.get() or "").strip().lower()
+        if pool_mode not in TP_COLLECTION_POOL_MODES:
+            pool_mode = tp_collection_pool_mode_from_flags(
+                self.tp_collection_pool_allow_showroom_var.get(), self.tp_collection_pool_repeat_var.get()
             )
-        else:
-            self.tp_collection_pool_summary_var.set("No Trading Paints collections selected. Online fallback uses the normal public showroom.")
+        fallback_mode = str(self.tp_fallback_mode_var.get() or "online").strip().lower()
+        self.tp_collection_pool_summary_var.set(tp_collection_pool_summary_text(collection_ids, pool_mode, fallback_mode))
+
+    def on_tp_collection_pool_leftover_changed(self) -> None:
+        allow_showroom, repeat = tp_collection_pool_flags_for_mode(self.tp_collection_pool_leftover_var.get())
+        self.tp_collection_pool_allow_showroom_var.set(allow_showroom)
+        self.tp_collection_pool_repeat_var.set(repeat)
+        self.on_setting_changed()
+
+    def _sync_derived_vars_from_config(self) -> None:
+        """Set the radio-style variables from the saved settings they stand for."""
+        config = self.config
+        career_mode = normalize_career_ai_paint_source(getattr(config, "career_ai_paint_source", "random"))
+        if self.career_ai_paint_source_var.get() != career_mode:
+            self.career_ai_paint_source_var.set(career_mode)
+        self.random_career_ai_var.set(career_mode != "off")
+        self.career_ai_helmets_var.set(bool(getattr(config, "career_ai_helmets", True)))
+        self.career_ai_suits_var.set(bool(getattr(config, "career_ai_suits", True)))
+        self.career_ai_collection_repeat_var.set(bool(getattr(config, "career_ai_collection_repeat", True)))
+        self.career_ai_keep_random_var.set(bool(getattr(config, "career_ai_keep_random_liveries", True)))
+        allow_showroom = bool(getattr(config, "tp_collection_pool_allow_showroom_fallback", True))
+        repeat = bool(getattr(config, "tp_collection_pool_repeat_when_strict", False)) and not allow_showroom
+        self.tp_collection_pool_allow_showroom_var.set(allow_showroom)
+        self.tp_collection_pool_repeat_var.set(repeat)
+        leftover_mode = tp_collection_pool_mode_from_flags(allow_showroom, repeat)
+        if self.tp_collection_pool_leftover_var.get() != leftover_mode:
+            self.tp_collection_pool_leftover_var.set(leftover_mode)
 
     def _tp_collection_pool_listbox_ids(self) -> list[str]:
         listbox = getattr(self, "tp_collection_pool_listbox", None)
@@ -35273,9 +35747,13 @@ class DownloaderUI:
             return
         collection_ids = parse_tp_collection_ids_from_text(self.tp_collection_pool_sources_var.get())
         try:
+            # A disabled list (Local mode) ignores edits, so enable it for the update.
+            previous_state = str(listbox.cget("state"))
+            listbox.configure(state="normal")
             listbox.delete(0, "end")
             for collection_id in collection_ids:
                 listbox.insert("end", collection_id)
+            listbox.configure(state=previous_state)
         except Exception:
             logging.debug("Could not sync Trading Paints collection pool listbox", exc_info=True)
 
@@ -35555,10 +36033,13 @@ class DownloaderUI:
             or self.random_helmets_ai_var.get()
             or self.random_suits_real_var.get()
             or self.random_suits_ai_var.get()
+            # Career AI the collections leave uncovered get their random paints from Step 2 too.
+            or career_ai_paint_source_uses_random(self.career_ai_paint_source_var.get())
         )
         self._refresh_tp_manifest_member_id_summary()
         self._refresh_tp_collection_pool_summary()
         self._refresh_tp_showroom_source_summary()
+        self._refresh_career_ai_controls()
         try:
             if has_any_targets:
                 self.source_pref_frame.grid()
@@ -35567,23 +36048,44 @@ class DownloaderUI:
         except Exception:
             pass
         if has_any_targets and mode == "online":
-            self.online_section_state_var.set("ON")
-            try:
-                self.online_state_label.configure(foreground="#176d2b")
-            except Exception:
-                pass
+            state_text = (
+                "Online random paints are ON: missing paints come from the Trading Paints showroom "
+                "(after your collection pool, if you listed any), with your local pool as the backup."
+            )
+            state_color = "#176d2b"
         elif has_any_targets:
-            self.online_section_state_var.set("OFF")
-            try:
-                self.online_state_label.configure(foreground="#b00020")
-            except Exception:
-                pass
+            state_text = "Online random paints are OFF because Step 2 is Local: random paints come only from your local pool."
+            state_color = "#555555"
         else:
-            self.online_section_state_var.set("OFF")
+            state_text = "Random paints are OFF: nothing is ticked in Step 1 and Career Mode AI does not use random paints."
+            state_color = "#b00020"
+        self.online_section_state_var.set(state_text)
+        try:
+            self.online_state_label.configure(foreground=state_color)
+        except Exception:
+            pass
+        local_mode = mode != "online"
+        self.random_local_mode_note_var.set(
+            "Showroom sources and the collection pool are used only with Online, so they are greyed out. "
+            "Career collections still work in Local."
+            if local_mode
+            else ""
+        )
+        for widget in getattr(self, "_tp_online_only_widgets", ()):
             try:
-                self.online_state_label.configure(foreground="#b00020")
+                if isinstance(widget, self.tk.Listbox):
+                    widget.configure(state="disabled" if local_mode else "normal")
+                else:
+                    widget.state(["disabled"] if local_mode else ["!disabled"])
             except Exception:
                 pass
+        try:
+            general_ids = parse_tp_collection_ids_from_text(self.tp_collection_pool_sources_var.get())
+            self.easy_random_source_summary_var.set(
+                easy_random_source_summary(mode, len(general_ids), self.tp_collection_pool_leftover_var.get())
+            )
+        except Exception:
+            pass
         self._refresh_tp_auth_profile_summary(force=force)
 
     def restart_app(self, reason: str = "", save_current: bool = True, launch_args: list[str] | None = None) -> None:
@@ -35626,6 +36128,7 @@ class DownloaderUI:
         if normalized != self.career_ai_collection_sources_var.get():
             self.career_ai_collection_sources_var.set(normalized)
         if normalized != str(getattr(self.config, "career_ai_collection_sources", "") or ""):
+            self.career_ai_collection_check_var.set("")
             self.on_setting_changed()
 
     def on_random_fallback_targets_changed(self) -> None:
@@ -35633,16 +36136,17 @@ class DownloaderUI:
         self.on_setting_changed()
 
     def _confirm_keep_local_fallback(self, parent=None) -> bool:
+        """True when the user keeps Local after being offered to switch back to Online."""
         message = (
-            "Online is recommended because it usually gives much better paint variety, and it can still fall back to the local pool if an online step fails.\n\n"
-            "Do you still want to keep Local as the preferred source?\n\n"
-            "Yes = keep Local\n"
-            "No = switch back to Online"
+            "Local uses only the paints already saved in your local random pool, so there is much less variety.\n\n"
+            "Online gives random paints from the Trading Paints showroom and still uses your local pool as a backup.\n\n"
+            "Switch back to Online (recommended)?"
         )
         try:
-            return bool(self.messagebox.askyesno(APP_NAME, message, parent=parent))
+            switch_to_online = self.messagebox.askyesno(APP_NAME, message, parent=parent)
         except Exception:
             return True
+        return not bool(switch_to_online)
 
     def _apply_tp_fallback_mode_selection(self, new_mode: str, parent=None, allow_restart: bool = True) -> None:
         previous_mode = str(getattr(self.config, "tp_fallback_mode", "online") or "online").strip().lower()
@@ -36254,6 +36758,7 @@ class DownloaderUI:
         if release.asset_name:
             message.append(f"Asset: {release.asset_name}")
         message.append("")
+        message.extend(update_prompt_highlight_lines(release))
         can_install = not auto_install_unsupported_reason() and release.installer_is_verifiable()
         if can_install:
             message.append("Download and install it now?")
@@ -36446,6 +36951,8 @@ class DownloaderUI:
         self.tp_manual_max_lanes_var.set(tp_manual_max_lanes)
         self.tp_primary_fast_mode_var.set(True)
         self.tp_mule_fast_mode_var.set(False)
+        career_ai_paint_source = normalize_career_ai_paint_source(self.career_ai_paint_source_var.get())
+        pool_allow_showroom, pool_repeat = tp_collection_pool_flags_for_mode(self.tp_collection_pool_leftover_var.get())
         return AppConfig(
             ui_mode=ui_mode,
             auto_start=bool(self.auto_start_var.get()),
@@ -36498,10 +37005,8 @@ class DownloaderUI:
             tp_online_speed_defaults_migrated=True,
             tp_retry_timed_out_fallbacks_indefinitely=bool(self.tp_retry_timed_out_fallbacks_indefinitely_var.get()),
             tp_collection_pool_sources=normalize_tp_collection_pool_sources_text(self.tp_collection_pool_sources_var.get()),
-            tp_collection_pool_allow_showroom_fallback=bool(self.tp_collection_pool_allow_showroom_var.get()),
-            tp_collection_pool_repeat_when_strict=bool(
-                self.tp_collection_pool_repeat_var.get() and not self.tp_collection_pool_allow_showroom_var.get()
-            ),
+            tp_collection_pool_allow_showroom_fallback=pool_allow_showroom,
+            tp_collection_pool_repeat_when_strict=pool_repeat,
             tp_showroom_sources=self._read_tp_showroom_sources_ui(),
             tp_showroom_sources_default_all_migrated=True,
             quick_start_completed=bool(getattr(self.config, "quick_start_completed", False)),
@@ -36533,10 +37038,14 @@ class DownloaderUI:
             use_default_spec_maps=bool(self.use_default_spec_maps_var.get()),
             create_own_car_thumbnails=bool(self.create_own_car_thumbnails_var.get()),
             create_session_car_thumbnails=bool(self.create_session_car_thumbnails_var.get()),
-            random_fallback_career_ai=bool(self.random_career_ai_var.get()),
+            random_fallback_career_ai=career_ai_paint_source != "off",
             career_ai_keep_random_liveries=bool(self.career_ai_keep_random_var.get()),
             career_ai_collection_sources=normalize_tp_collection_pool_sources_text(self.career_ai_collection_sources_var.get()),
             career_ai_collection_repeat=bool(self.career_ai_collection_repeat_var.get()),
+            career_ai_paint_source=career_ai_paint_source,
+            career_ai_helmets=bool(self.career_ai_helmets_var.get()),
+            career_ai_suits=bool(self.career_ai_suits_var.get()),
+            last_seen_version=str(getattr(self.config, "last_seen_version", "") or ""),
             # Read from disk, not memory: another launch may have saved a new startup
             # mode since this window opened, and saving settings must not undo it.
             launch_mode_preference=self.config_store.load_launch_mode_preference(),
@@ -36801,7 +37310,7 @@ class DownloaderUI:
             try:
                 self.messagebox.showinfo(
                     APP_NAME,
-                    "Downloaded Trading Paints car paints can be copied into the local random pool before Delete live session paints clears the active session files. This lets Nishizumi-Paints recycle those TP-sourced paints later as local random fallbacks for drivers or AI. Turn this off if you want deleted session paints to be removed permanently instead.",
+                    "Downloaded Trading Paints car paints can be copied into the local random pool before \"Delete live session paints when the session ends\" clears the active session files. This lets Nishizumi-Paints recycle those TP-sourced paints later as local random fallbacks for drivers or AI. Turn this off if you want deleted session paints to be removed permanently instead.",
                     parent=self.root,
                 )
             except Exception:
@@ -36812,6 +37321,7 @@ class DownloaderUI:
         self.tp_collection_pool_sources_var.set(getattr(self.config, "tp_collection_pool_sources", ""))
         if hasattr(self, "career_ai_collection_sources_var"):
             self.career_ai_collection_sources_var.set(getattr(self.config, "career_ai_collection_sources", ""))
+        self._sync_derived_vars_from_config()
         self._sync_tp_collection_pool_listbox_from_var()
         self._refresh_tp_collection_pool_summary()
         new_collection_ids = set(parse_tp_collection_ids_from_text(getattr(self.config, "tp_collection_pool_sources", "")))
@@ -38267,6 +38777,170 @@ class DownloaderUI:
             if not retry:
                 return
 
+    def _main_window_is_shown(self) -> bool:
+        try:
+            return str(self.root.state()) not in {"withdrawn", "iconic"}
+        except Exception:
+            return True
+
+    def _on_root_mapped(self, event=None) -> None:
+        if event is not None and getattr(event, "widget", None) is not self.root:
+            return
+        self._schedule_pending_whats_new()
+
+    def _schedule_pending_whats_new(self) -> None:
+        if not getattr(self, "_whats_new_pending", False) or getattr(self, "_whats_new_check_scheduled", False):
+            return
+        self._whats_new_check_scheduled = True
+        try:
+            self.root.after(400, self.show_whats_new_if_needed)
+        except Exception:
+            self._whats_new_check_scheduled = False
+
+    def show_whats_new_if_needed(self) -> None:
+        """Once per new version: show what changed, the first time the window is on screen."""
+        self._whats_new_check_scheduled = False
+        if self._exiting:
+            return
+        try:
+            fresh_install = not bool(getattr(self.config, "quick_start_completed", False)) or bool(
+                getattr(self, "_quick_start_open", False)
+            )
+            versions, record = whats_new_startup_plan(
+                APP_VERSION, str(getattr(self.config, "last_seen_version", "") or ""), fresh_install=fresh_install
+            )
+        except Exception:
+            logging.debug("Could not decide whether to show What's new", exc_info=True)
+            return
+        if versions and not self._main_window_is_shown():
+            # Started minimized: wait until the window is actually shown.
+            self._whats_new_pending = True
+            return
+        self._whats_new_pending = False
+        if versions:
+            self.open_whats_new_dialog(versions)
+        if record:
+            self._record_last_seen_version()
+
+    def _record_last_seen_version(self) -> None:
+        self.config.last_seen_version = APP_VERSION
+        try:
+            self.config_store.save_last_seen_version(APP_VERSION)
+        except Exception:
+            logging.debug("Could not save the last seen app version", exc_info=True)
+
+    def open_whats_new_dialog(self, versions: Sequence[str] | None = None) -> None:
+        """A small window with the short notes of the given versions (default: this version)."""
+        if versions is None:
+            versions = [APP_VERSION] if APP_VERSION in WHATS_NEW else whats_new_versions_between("", APP_VERSION)[:1]
+        versions = list(versions)
+        lines = whats_new_bullets(versions)
+        existing = getattr(self, "_whats_new_window", None)
+        if existing is not None:
+            try:
+                existing.destroy()
+            except Exception:
+                pass
+        ttk = self.ttk
+        dialog = self.tk.Toplevel(self.root)
+        self._whats_new_window = dialog
+        dialog.title(f"What's new in {APP_NAME} {APP_VERSION}")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        frame = ttk.Frame(dialog, padding=16)
+        frame.grid(row=0, column=0, sticky="nsew")
+        ttk.Label(frame, text=f"What's new in {APP_NAME} {APP_VERSION}", font=("Segoe UI", 12, "bold")).grid(
+            row=0, column=0, sticky="w"
+        )
+        row = 1
+        if not lines:
+            ttk.Label(frame, text="See the release notes for the changes in this version.", foreground="#555555").grid(
+                row=row, column=0, sticky="w", pady=(8, 0)
+            )
+            row += 1
+        shown_version = None
+        for version, line in lines:
+            if len(versions) > 1 and version != shown_version:
+                ttk.Label(frame, text=f"Version {version}", font=("Segoe UI", 9, "bold"), foreground="#0b63b6").grid(
+                    row=row, column=0, sticky="w", pady=(10, 0)
+                )
+                row += 1
+                shown_version = version
+            ttk.Label(frame, text=f"•  {line}", justify="left", wraplength=480).grid(
+                row=row, column=0, sticky="w", pady=(6, 0)
+            )
+            row += 1
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=row, column=0, sticky="e", pady=(16, 0))
+
+        def _close(_event=None) -> None:
+            self._whats_new_window = None
+            try:
+                dialog.destroy()
+            except Exception:
+                pass
+
+        def _open_release_notes() -> None:
+            try:
+                webbrowser.open(github_release_page_url(APP_VERSION))
+            except Exception as exc:
+                self._append_log(f"Could not open the release notes: {exc}")
+
+        def _open_career_settings() -> None:
+            _close()
+            self.focus_career_settings()
+
+        if "7.5.1" in versions:
+            ttk.Button(buttons, text="Open Career settings", command=_open_career_settings).pack(side="left")
+        ttk.Button(buttons, text="Full release notes", command=_open_release_notes).pack(side="left", padx=(8, 0))
+        ok_button = ttk.Button(buttons, text="OK", command=_close)
+        ok_button.pack(side="left", padx=(8, 0))
+        dialog.protocol("WM_DELETE_WINDOW", _close)
+        dialog.bind("<Escape>", _close)
+        dialog.bind("<Return>", _close)
+        try:
+            dialog.update_idletasks()
+            width = dialog.winfo_width()
+            x = max(0, self.root.winfo_rootx() + (self.root.winfo_width() - width) // 2)
+            y = max(0, self.root.winfo_rooty() + 80)
+            dialog.geometry(f"+{x}+{y}")
+            dialog.lift()
+            ok_button.focus_set()
+        except Exception:
+            pass
+
+    def focus_career_settings(self) -> None:
+        """Show the Career Mode AI settings: the Easy screen in Easy mode, else the Random tab."""
+        notebook = getattr(self, "main_notebook", None)
+        if notebook is None:
+            return
+        if self._current_ui_mode() == "easy":
+            tab, section = self.easy_tab, getattr(self, "easy_career_frame", None)
+        else:
+            tab, section = self.random_tab, getattr(self, "random_career_frame", None)
+        try:
+            notebook.select(tab)
+        except Exception:
+            return
+        if section is not None:
+            self.root.after(120, lambda: self._scroll_page_to_widget(section))
+
+    def _scroll_page_to_widget(self, widget) -> None:
+        widget_path = str(widget)
+        for state in self._page_scroll_states.values():
+            page = state.get("page")
+            canvas = state.get("canvas")
+            if page is None or canvas is None or not widget_path.startswith(str(page) + "."):
+                continue
+            try:
+                self.root.update_idletasks()
+                page_height = max(1, int(page.winfo_height()))
+                offset = int(widget.winfo_rooty()) - int(page.winfo_rooty()) - 10
+                canvas.yview_moveto(max(0.0, min(1.0, offset / float(page_height))))
+            except Exception:
+                logging.debug("Could not scroll to the Career Mode AI settings", exc_info=True)
+            return
+
     def show_quick_start_if_needed(self) -> None:
         if getattr(self.config, "quick_start_completed", False):
             return
@@ -38278,8 +38952,27 @@ class DownloaderUI:
         self._tp_login_restart_pending_after_quick_start = False
         self._open_quick_start_wizard()
 
-    def _open_quick_start_wizard(self) -> None:
+    def open_quick_start_wizard(self, force: bool = False) -> None:
+        """Open Quick Start; force=True opens it again for a user who already finished it."""
+        if getattr(self, "_quick_start_open", False):
+            window = getattr(self, "_quick_start_window", None)
+            try:
+                if window is not None:
+                    window.lift()
+                    window.focus_force()
+            except Exception:
+                pass
+            return
+        if not force:
+            self.show_quick_start_if_needed()
+            return
+        self._quick_start_open = True
+        self._tp_login_restart_pending_after_quick_start = False
+        self._open_quick_start_wizard(rerun=bool(getattr(self.config, "quick_start_completed", False)))
+
+    def _open_quick_start_wizard(self, rerun: bool = False) -> None:
         wizard = self.tk.Toplevel(self.root)
+        self._quick_start_window = wizard
         wizard.title(f"{APP_NAME} Quick Start")
         wizard.transient(self.root)
         wizard.resizable(False, False)
@@ -38291,8 +38984,13 @@ class DownloaderUI:
         self.ttk.Label(header, text="Quick Start", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         self.ttk.Label(
             header,
-            text="Recommended setup: Easy mode first, Online fallback, and your iRacing ID saved for AI collections. You can switch to Advanced mode later inside the app.",
-            foreground="#176d2b",
+            text=(
+                "Recommended setup: Easy mode, Online random paints, Career Mode AI paints, and your iRacing ID saved for AI collections. "
+                "Every choice is saved as you click, and you can change it later inside the app."
+            ),
+            foreground="#555555",
+            wraplength=540,
+            justify="left",
         ).pack(anchor="w", pady=(4, 0))
         body = self.ttk.Frame(wizard, padding=14)
         body.grid(row=1, column=0, sticky="nsew")
@@ -38308,7 +39006,7 @@ class DownloaderUI:
             return frame
 
         p1 = _page_container()
-        self.ttk.Label(p1, text="1 • Startup mode", font=("Segoe UI", 10, "bold"), foreground="#0b63b6").pack(anchor="w")
+        self.ttk.Label(p1, text="Startup mode", font=("Segoe UI", 10, "bold"), foreground="#0b63b6").pack(anchor="w")
         self.ttk.Label(
             p1,
             text=(
@@ -38324,10 +39022,12 @@ class DownloaderUI:
         self.ttk.Checkbutton(p1, text="Keep running in background on close", variable=self.minimize_to_tray_var, command=self.on_setting_changed).pack(anchor="w", pady=(6, 0))
         pages.append(p1)
 
-        quick_start_ui_mode_var = self.tk.StringVar(value="easy")
+        # A first run starts from the recommended Easy mode; a re-run from the mode in use.
+        initial_ui_mode = self._current_ui_mode() if rerun else "easy"
+        quick_start_ui_mode_var = self.tk.StringVar(value=initial_ui_mode)
 
         p_ui_mode = _page_container()
-        self.ttk.Label(p_ui_mode, text="2 • Interface mode", font=("Segoe UI", 10, "bold"), foreground="#0b63b6").pack(anchor="w")
+        self.ttk.Label(p_ui_mode, text="Interface mode", font=("Segoe UI", 10, "bold"), foreground="#0b63b6").pack(anchor="w")
         self.ttk.Label(
             p_ui_mode,
             text=(
@@ -38348,10 +39048,10 @@ class DownloaderUI:
         ).pack(anchor="w")
         self.ttk.Label(
             ui_mode_box,
-            text="Shows one simple screen with the basic settings, your AI iRacing ID, and the live activity log.",
+            text="Shows one simple screen with the basic settings, random paints, Career Mode AI, your AI iRacing ID, and the live activity log.",
             wraplength=500,
             justify="left",
-            foreground="#176d2b",
+            foreground="#555555",
         ).pack(anchor="w", padx=(22, 0), pady=(3, 10))
         self.ttk.Radiobutton(
             ui_mode_box,
@@ -38499,7 +39199,7 @@ class DownloaderUI:
             text="Uses adaptive workers with protective caps. Best default for almost everyone, especially if you want high speed without letting one big session saturate the machine.",
             wraplength=500,
             justify="left",
-            foreground="#176d2b",
+            foreground="#555555",
         ).pack(anchor="w", padx=(22, 0), pady=(3, 10))
         self.ttk.Radiobutton(
             worker_choice_box,
@@ -38517,71 +39217,51 @@ class DownloaderUI:
         ).pack(anchor="w", padx=(22, 0), pady=(3, 10))
         pages.append(p3)
 
-        p3 = _page_container()
-        self.ttk.Label(p3, text="Missing paint fallback", font=("Segoe UI", 10, "bold"), foreground="#0b63b6").pack(anchor="w")
+        p_fallback = _page_container()
+        self.ttk.Label(p_fallback, text="Random paints", font=("Segoe UI", 10, "bold"), foreground="#0b63b6").pack(anchor="w")
         self.ttk.Label(
-            p3,
-            text="Choose what Nishizumi Paints should randomize when Trading Paints does not provide a usable paint. These options mirror the Random tab and start enabled by default.",
+            p_fallback,
+            text=(
+                "When Trading Paints has no usable paint for a driver, Nishizumi Paints can give them a random one. "
+                "Choose who gets one. These are the same options as in the Random tab. Career Mode AI have their own page next."
+            ),
             wraplength=520,
             justify="left",
             foreground="#444444",
         ).pack(anchor="w", pady=(8, 0))
-        quick_target_row = self.ttk.Frame(p3)
-        quick_target_row.pack(anchor="w", pady=(10, 0))
+        self._build_random_target_boxes(p_fallback).pack(anchor="w", pady=(10, 0))
 
-        quick_cars_box = self.ttk.LabelFrame(quick_target_row, text="Random cars", padding=8)
-        quick_cars_box.pack(side="left", padx=(0, 6), anchor="n")
-        self.ttk.Checkbutton(
-            quick_cars_box,
-            text="Real Drivers",
-            variable=self.random_real_var,
-            command=self.on_random_fallback_targets_changed,
-        ).pack(anchor="w")
-        self.ttk.Checkbutton(
-            quick_cars_box,
-            text="AI",
-            variable=self.random_ai_var,
-            command=self.on_random_fallback_targets_changed,
-        ).pack(anchor="w", pady=(4, 0))
-
-        quick_helmets_box = self.ttk.LabelFrame(quick_target_row, text="Random helmets", padding=8)
-        quick_helmets_box.pack(side="left", padx=(0, 6), anchor="n")
-        self.ttk.Checkbutton(
-            quick_helmets_box,
-            text="Real Drivers",
-            variable=self.random_helmets_real_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w")
-        self.ttk.Checkbutton(
-            quick_helmets_box,
-            text="AI",
-            variable=self.random_helmets_ai_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w", pady=(4, 0))
-
-        quick_suits_box = self.ttk.LabelFrame(quick_target_row, text="Random suits", padding=8)
-        quick_suits_box.pack(side="left", anchor="n")
-        self.ttk.Checkbutton(
-            quick_suits_box,
-            text="Real Drivers",
-            variable=self.random_suits_real_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w")
-        self.ttk.Checkbutton(
-            quick_suits_box,
-            text="AI",
-            variable=self.random_suits_ai_var,
-            command=self.on_setting_changed,
-        ).pack(anchor="w", pady=(4, 0))
-
-        mode_row = self.ttk.Frame(p3)
+        mode_row = self.ttk.Frame(p_fallback)
         mode_row.pack(anchor="w", pady=(14, 0))
-        self.ttk.Label(mode_row, text="Preferred source:", font=("Segoe UI", 9, "bold")).pack(side="left")
+        self.ttk.Label(mode_row, text="Where random paints come from:", font=("Segoe UI", 9, "bold")).pack(side="left")
+        self.ttk.Radiobutton(mode_row, text="Online (recommended)", value="Online", variable=self.tp_fallback_mode_var, command=lambda: self.on_quick_start_tp_fallback_mode_changed(parent=wizard)).pack(side="left", padx=(10, 0))
         self.ttk.Radiobutton(mode_row, text="Local", value="Local", variable=self.tp_fallback_mode_var, command=lambda: self.on_quick_start_tp_fallback_mode_changed(parent=wizard)).pack(side="left", padx=(10, 0))
-        self.ttk.Radiobutton(mode_row, text="Online", value="Online", variable=self.tp_fallback_mode_var, command=lambda: self.on_quick_start_tp_fallback_mode_changed(parent=wizard)).pack(side="left", padx=(10, 0))
-        self.ttk.Label(p3, text="Recommended: Online. It usually gives much better variety because the app can pull random paints directly from the Trading Paints showroom.", wraplength=520, justify="left", foreground="#176d2b").pack(anchor="w", pady=(10, 0))
-        self.ttk.Label(p3, text="Local stays useful too because Online can still fall back to the local pool if a showroom step fails.", wraplength=520, justify="left", foreground="#555555").pack(anchor="w", pady=(6, 0))
-        pages.append(p3)
+        self.ttk.Label(p_fallback, text="Online gives much more variety: random paints come straight from the Trading Paints showroom.", wraplength=520, justify="left", foreground="#555555").pack(anchor="w", pady=(10, 0))
+        self.ttk.Label(p_fallback, text="Local uses only paints already saved on this PC. Online still uses them as a backup if a showroom download fails.", wraplength=520, justify="left", foreground="#555555").pack(anchor="w", pady=(6, 0))
+        pages.append(p_fallback)
+
+        p_career = _page_container()
+        self.ttk.Label(p_career, text="Career Mode AI", font=("Segoe UI", 10, "bold"), foreground="#0b63b6").pack(anchor="w")
+        self.ttk.Label(
+            p_career,
+            text=(
+                "In iRacing Career races the AI drivers use iRacing's default paints. "
+                "Nishizumi Paints can give each career driver a paint and keep it for the whole career."
+            ),
+            wraplength=520,
+            justify="left",
+            foreground="#444444",
+        ).pack(anchor="w", pady=(8, 0))
+        quick_career_box = self.ttk.Frame(p_career)
+        quick_career_box.pack(fill="x", pady=(10, 0))
+        self._build_career_ai_controls(
+            quick_career_box,
+            wraplength=500,
+            full=False,
+            fixed_paint_hint="To give one driver a specific paint later: Advanced mode → Session tab → Driver fixed paints.",
+        )
+        self._refresh_career_ai_controls()
+        pages.append(p_career)
 
         p_ai = _page_container()
         self.ttk.Label(p_ai, text="iRacing ID for AI collections", font=("Segoe UI", 10, "bold"), foreground="#0b63b6").pack(anchor="w")
@@ -38600,9 +39280,9 @@ class DownloaderUI:
         quick_start_ai_row.columnconfigure(0, weight=1)
         quick_start_ai_entry = self.ttk.Entry(quick_start_ai_row, textvariable=self.ai_roster_member_id_var, width=24)
         quick_start_ai_entry.grid(row=0, column=0, sticky="ew")
-        quick_start_ai_entry.bind("<Return>", lambda _e: self._refresh_ai_roster_member_id_summary())
+        quick_start_ai_entry.bind("<Return>", lambda _e: self.save_ai_roster_member_id())
         quick_start_ai_entry.bind("<FocusOut>", lambda _e: self._refresh_ai_roster_member_id_summary())
-        self.ttk.Button(quick_start_ai_row, text="Use this ID", command=self._refresh_ai_roster_member_id_summary).grid(row=0, column=1, padx=(8, 0))
+        self.ttk.Button(quick_start_ai_row, text="Use this ID", command=self.save_ai_roster_member_id).grid(row=0, column=1, padx=(8, 0))
         self.ttk.Label(
             p_ai,
             textvariable=self.ai_roster_member_id_summary_var,
@@ -38611,7 +39291,8 @@ class DownloaderUI:
             foreground="#555555",
         ).pack(anchor="w", pady=(10, 0))
         pages.append(p_ai)
-
+        # The folder page holds back every later page until the folder is confirmed.
+        docs_page_index = pages.index(p2) if p2 in pages else None
 
         footer = self.ttk.Frame(wizard, padding=(14, 0, 14, 14))
         footer.grid(row=2, column=0, sticky="ew")
@@ -38621,6 +39302,12 @@ class DownloaderUI:
         nav.grid(row=0, column=1, sticky="e")
         page_index = {"value": 0}
 
+        def _blocked_by_docs_folder(index: int) -> bool:
+            return (
+                docs_page_index is not None
+                and index >= docs_page_index
+                and not bool(quick_start_docs_state.get("confirmed"))
+            )
 
         def _finish() -> None:
             if not bool(quick_start_docs_state.get("confirmed")):
@@ -38631,7 +39318,7 @@ class DownloaderUI:
                 return
             selected_ui_mode = normalize_ui_mode_preference(quick_start_ui_mode_var.get())
             self.ui_mode_var.set(selected_ui_mode)
-            if selected_ui_mode == "easy":
+            if quick_start_forces_safe_lanes(selected_ui_mode, initial_ui_mode, rerun=rerun):
                 self.tp_fallback_lanes_mode_var.set("Safe")
             ai_member_id = self._parse_ai_roster_member_id_ui()
             self.config.ai_roster_member_id_auto_filled = bool(ai_member_id > 0)
@@ -38641,21 +39328,20 @@ class DownloaderUI:
             self.on_setting_changed()
             self._quick_start_open = False
             self._quick_start_nav_refresh = None
-            self.quick_start_tp_confirm_button = None
-            self.quick_start_tp_status_label = None
+            self._quick_start_window = None
             wizard.destroy()
+            self._refresh_career_ai_controls()
             if self._tp_mapping_startup_scan_deferred and not self._tp_mapping_startup_scan_requested:
                 self.root.after(250, self._start_tp_showroom_mapping_startup_scan)
 
         def _refresh_nav_state() -> None:
             index = page_index["value"]
-            needs_docs_confirmation = not bool(quick_start_docs_state.get("confirmed"))
             back_btn.state(["disabled"] if index == 0 else ["!disabled"])
             if index == len(pages) - 1:
                 next_btn.configure(text="Finish")
             else:
                 next_btn.configure(text="Next →")
-            if needs_docs_confirmation and index >= 2:
+            if _blocked_by_docs_folder(index):
                 next_btn.state(["disabled"])
                 skip_btn.state(["disabled"])
             else:
@@ -38676,7 +39362,7 @@ class DownloaderUI:
             _refresh_nav_state()
 
         def _next() -> None:
-            if not bool(quick_start_docs_state.get("confirmed")) and page_index["value"] >= 2:
+            if _blocked_by_docs_folder(page_index["value"]):
                 try:
                     self.messagebox.showwarning(APP_NAME, "Confirm the iRacing Documents folder first. If it was not found automatically, choose it manually.", parent=wizard)
                 except Exception:
@@ -38691,7 +39377,7 @@ class DownloaderUI:
         back_btn.pack(side="left")
         next_btn = self.ttk.Button(nav, text="Next →", command=_next)
         next_btn.pack(side="left", padx=(8, 0))
-        skip_btn = self.ttk.Button(nav, text="Skip", command=_finish)
+        skip_btn = self.ttk.Button(nav, text="Skip the rest", command=_finish)
         skip_btn.pack(side="left", padx=(8, 0))
         wizard.protocol("WM_DELETE_WINDOW", _finish)
         _show_page(0)
@@ -39588,6 +40274,7 @@ class DownloaderUI:
             self.root.after(250, lambda: self.root.attributes("-topmost", False))
         except Exception:
             pass
+        self._schedule_pending_whats_new()
     def restore_from_background(self) -> None:
         self.bring_to_front()
     def on_close(self) -> None:
@@ -39883,6 +40570,9 @@ class HeadlessUpdateManager:
     def _announce(self, release: GitHubReleaseInfo) -> None:
         tag = release.tag_name
         logging.warning("Update available: %s (you have %s).", tag, APP_VERSION)
+        highlights = [str(item) for item in (getattr(release, "highlights", ()) or ())]
+        if highlights:
+            logging.info("What's new in %s: %s", tag, " • ".join(highlights))
         if not self._unsupported_reason() and release.installer_is_verifiable():
             logging.warning(
                 "Click the Windows notification to install it now, or turn on 'Install updates automatically' "
