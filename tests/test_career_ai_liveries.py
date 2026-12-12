@@ -224,10 +224,6 @@ class CareerSettingsTests(unittest.TestCase):
         self.assertTrue(config.career_ai_keep_random_liveries)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CareerCollectionProcessSessionTests(unittest.TestCase):
     """process_session on a Career Mode session, with the paint sources faked."""
 
@@ -400,6 +396,8 @@ class CareerCollectionCacheTests(CareerCollectionProcessSessionTests):
         career_call, general_call = self.calls["collection"]
         self.assertEqual((career_call["ids"], career_call["keep"]), (["999"], ["555"]))
         self.assertEqual((general_call["ids"], general_call["keep"]), (["555"], ["999"]))
+        # 7.5.1: career AI use only the career collections, never the general pool.
+        self.assertFalse(general_call["ai"])
 
     def test_reconcile_keeps_every_listed_collection(self):
         pool = self.root / "pool"
@@ -445,3 +443,7 @@ class OverrideSaveRetryTests(_TmpDirs):
         self.assertEqual(save.call_count, 1)
         sources = {entry["source"] for entry in APP.load_driver_paint_overrides().values()}
         self.assertEqual(sources, {"career_collection"})
+
+
+if __name__ == "__main__":
+    unittest.main()
