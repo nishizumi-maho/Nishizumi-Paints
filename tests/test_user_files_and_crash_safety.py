@@ -1,6 +1,8 @@
 import gc
 import importlib.util
 import json
+import logging
+import os
 import shutil
 import sys
 import tempfile
@@ -22,6 +24,28 @@ def setUpModule():
     # Tk widgets left behind by other test modules must be collected on the main
     # thread; letting a worker thread started here collect them aborts Tcl.
     gc.collect()
+
+
+def _isolate_service_profile(testcase, tmp):
+    """Keep the real service loop away from the user's profile and log file."""
+    env = mock.patch.dict(os.environ, {"APPDATA": str(tmp / "appdata"), "NISHIZUMI_PAINTS_LOG_DIR": str(tmp / "logs")})
+    env.start()
+    testcase.addCleanup(env.stop)
+    root = logging.getLogger()
+    handlers = list(root.handlers)
+
+    def restore_handlers():
+        for handler in list(root.handlers):
+            if handler not in handlers:
+                root.removeHandler(handler)
+        for handler in handlers:
+            if handler not in root.handlers:
+                root.addHandler(handler)
+
+    testcase.addCleanup(restore_handlers)
+    testcase.addCleanup(root.setLevel, root.level)
+    testcase.addCleanup(setattr, sys, "excepthook", sys.excepthook)
+    testcase.addCleanup(setattr, threading, "excepthook", threading.excepthook)
 
 
 CAR = "dirtlatemodel 350"
@@ -98,6 +122,7 @@ def _wait_until(predicate, timeout=10.0):
 class ServiceExitKeepsOwnLiveryTests(_TempDirMixin, unittest.TestCase):
     def setUp(self):
         self.tmp = self.make_tmp()
+        _isolate_service_profile(self, self.tmp)
         self.sdk = _FakeSdk()
         self.passes = 0
         self.paint_dir = self.tmp / "paint" / CAR

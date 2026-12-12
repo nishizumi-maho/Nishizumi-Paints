@@ -244,6 +244,7 @@ IRACING_APP_INI_FILENAME = "app.ini"
 SDK_UNCHANGED_FORCE_REFRESH_SECONDS = 1.5
 SESSION_CANCEL_POLL_SECONDS = 0.75
 TEXTURE_RELOAD_DEBOUNCE_SECONDS = 1.0
+TEXTURE_RELOAD_GROUPED_MAX_WAIT_SECONDS = 8.0
 REPLAY_PACK_ACTIVE_SCAN_SECONDS = 2.5
 REPLAY_PACK_IDLE_SCAN_SECONDS = 30.0
 REPLAY_PACK_FULL_SCAN_SECONDS = 120.0
@@ -259,6 +260,7 @@ LOG_RENDER_BATCH_SIZE = 300
 LOG_HIDDEN_DRAIN_BATCH_SIZE = 1000
 LOG_DIRNAME = "logs"
 LOG_FILENAME = "nishizumi-paints.log"
+LOG_DIR_ENV_VAR = "NISHIZUMI_PAINTS_LOG_DIR"
 LOG_MAX_BYTES = 10 * 1024 * 1024
 LOG_MAX_AGE_DAYS = 31
 YAML_DUMP_DIRNAME = "yaml"
@@ -2585,6 +2587,63 @@ class TextureReloadDebouncer:
         self._lock = threading.Lock()
         self._timers: dict[int, threading.Timer] = {}
         self._closed = False
+        self._grouped = False
+        self._max_wait_seconds = TEXTURE_RELOAD_GROUPED_MAX_WAIT_SECONDS
+        # carIdx -> (first request time, slots that arrived) for the car's open group.
+        self._groups: dict[int, tuple[float, set[str]]] = {}
+        self._reload_count = 0
+        self._reloaded_cars: set[int] = set()
+        self._summary_logged = False
+
+    def begin_grouped_slots(self, max_wait_seconds: float = TEXTURE_RELOAD_GROUPED_MAX_WAIT_SECONDS) -> None:
+        """From now on, reload each car once it has its car paint, helmet and suit.
+
+        A car that never gets all three still reloads once, max_wait_seconds after
+        its first file. Files that arrive after the car's reload start a new group.
+        """
+        with self._lock:
+            self._grouped = True
+            self._max_wait_seconds = max(0.0, float(max_wait_seconds))
+
+    def _resolve_car_slots(self, saved_items: list[SavedFile]) -> dict[int, set[str]]:
+        if self.session is None:
+            return {}
+        result: dict[int, set[str]] = {}
+        for item in saved_items:
+            user = _find_session_user_for_download_id(self.session, item.download_id)
+            if user is None or user.car_idx is None:
+                continue
+            try:
+                car_idx = int(user.car_idx)
+            except Exception:
+                continue
+            if car_idx < 0:
+                continue
+            slots = result.setdefault(car_idx, set())
+            paint_type = getattr(item.download_id, "paint_type", None)
+            slot = _session_asset_slot_for_paint_type(paint_type)
+            if slot == "car" and paint_type not in (PaintType.CAR, PaintType.CAR_NUMBER):
+                # Spec maps and decals come with a car paint; alone they do not complete a group.
+                slot = None
+            if slot:
+                slots.add(slot)
+        return result
+
+    def _count_reload(self, car_idx: int, triggered: object) -> None:
+        if not triggered:
+            return
+        with self._lock:
+            self._reload_count += 1
+            self._reloaded_cars.add(int(car_idx))
+
+    def _log_reload_summary(self) -> None:
+        with self._lock:
+            if self._summary_logged or self._reload_count <= 0:
+                return
+            self._summary_logged = True
+            cars = len(self._reloaded_cars)
+            reloads = self._reload_count
+        logging.info("Texture reloads this pass: %s car(s), %s reload(s).", cars, reloads)
 
     def _resolve_car_indices(self, saved_items: list[SavedFile]) -> list[int]:
         if self.session is None:
@@ -2611,12 +2670,16 @@ class TextureReloadDebouncer:
             # registered, and dropping it meant flush() never fired that car's last reload.
             if self._timers.get(int(car_idx)) is threading.current_thread():
                 self._timers.pop(int(car_idx), None)
+                # The car's group is done; its next file starts a new one.
+                self._groups.pop(int(car_idx), None)
             if self._closed:
                 return
         try:
-            trigger_texture_reload(self.reader, car_idx=int(car_idx))
+            triggered = trigger_texture_reload(self.reader, car_idx=int(car_idx))
         except Exception:
             logging.debug("Debounced texture reload failed", exc_info=True)
+        else:
+            self._count_reload(car_idx, triggered)
 
     def request_saved_items(self, saved_items: list[SavedFile]) -> bool:
         if self.reader is None or self.session is None or not saved_items:
@@ -2625,13 +2688,22 @@ class TextureReloadDebouncer:
         if ok_to_reload is False:
             return False
         requested_any = False
-        for car_idx in self._resolve_car_indices(saved_items):
-            timer = threading.Timer(self.debounce_seconds, self._fire, args=(int(car_idx),))
-            timer.daemon = True
+        for car_idx, slots in self._resolve_car_slots(saved_items).items():
             with self._lock:
                 if self._closed:
-                    timer.cancel()
                     break
+                delay = self.debounce_seconds
+                if self._grouped:
+                    now = time.monotonic()
+                    started, arrived = self._groups.setdefault(int(car_idx), (now, set()))
+                    arrived.update(slots)
+                    remaining = max(0.0, started + self._max_wait_seconds - now)
+                    if {"car", "helmet", "suit"} <= arrived:
+                        delay = min(self.debounce_seconds, remaining)
+                    else:
+                        delay = remaining
+                timer = threading.Timer(delay, self._fire, args=(int(car_idx),))
+                timer.daemon = True
                 previous = self._timers.get(int(car_idx))
                 self._timers[int(car_idx)] = timer
             if previous is not None:
@@ -2644,6 +2716,7 @@ class TextureReloadDebouncer:
         with self._lock:
             timers = list(self._timers.items())
             self._timers.clear()
+            self._groups.clear()
             self._closed = True
         for _car_idx, timer in timers:
             try:
@@ -2657,9 +2730,12 @@ class TextureReloadDebouncer:
                     continue
                 fired.add(int(car_idx))
                 try:
-                    trigger_texture_reload(self.reader, car_idx=int(car_idx))
+                    triggered = trigger_texture_reload(self.reader, car_idx=int(car_idx))
                 except Exception:
                     logging.debug("Flushed debounced texture reload failed", exc_info=True)
+                else:
+                    self._count_reload(car_idx, triggered)
+        self._log_reload_summary()
 
 
 @dataclass
@@ -3674,6 +3750,9 @@ def parse_args() -> argparse.Namespace:
     )
     return parser.parse_args()
 def default_log_dir() -> Path:
+    override = str(os.getenv(LOG_DIR_ENV_VAR) or "").strip()
+    if override:
+        return Path(override)
     appdata = os.getenv("APPDATA")
     if appdata:
         return Path(appdata) / "Nishizumi-Paints" / LOG_DIRNAME
@@ -25944,7 +26023,7 @@ def trigger_texture_reload(reader: IracingSdkReader, car_idx: int | None = None)
             except Exception as exc:  # noqa: BLE001
                 logging.warning("Failed to trigger iRacing per-car texture reload for carIdx %s: %s", car_idx, exc)
             else:
-                logging.info("Triggered iRacing texture reload via SDK for carIdx %s", car_idx)
+                logging.debug("Triggered iRacing texture reload via SDK for carIdx %s", car_idx)
                 return True
         else:
             logging.debug("This irsdk package does not expose reload_texture(); falling back to reload_all_textures()")
@@ -28548,13 +28627,18 @@ class DownloaderService:
             self._thread = None
         self._set_status("Stopped")
     def _install_logging(self) -> None:
+        # The entry points (DownloaderUI, run_headless) own setup_logging and the log file.
+        # Calling it here re-trimmed the log on every start and let tests write the real log.
         config = self.get_config()
-        setup_logging(config.verbose)
+        root = logging.getLogger()
+        root.setLevel(logging.DEBUG if config.verbose else logging.INFO)
         if self._log_queue is not None:
             handler = QueueLogHandler(self._log_queue)
             handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
-            root = logging.getLogger()
-            if not any(isinstance(existing, QueueLogHandler) for existing in root.handlers):
+            if not any(
+                isinstance(existing, QueueLogHandler) and existing.target_queue is self._log_queue
+                for existing in root.handlers
+            ):
                 handler.setLevel(logging.NOTSET)
                 root.addHandler(handler)
         for existing in logging.getLogger().handlers:
