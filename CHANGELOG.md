@@ -2,6 +2,47 @@
 
 All notable user-facing changes to Nishizumi Paints are documented here.
 
+## [7.5.1] - 2026-12-12
+
+### Added
+
+- **Career Mode AI (iRacing Career races)** section on the Random tab, after Step 1, with one choice for career AI drivers: **Off – iRacing's default paints**, **Random paints only**, **My collections first, random paints for the rest** or **Only my collections**. With **Only my collections**, drivers the collections can't cover keep iRacing's default paint.
+- **Also give career drivers:** with **Helmets** and **Suits**, switches of their own. Before, career helmets and suits followed the AI boxes under **Random helmets** and **Random suits**.
+- **Career Mode AI** box in Easy mode and a **Career Mode AI** page in the Quick Start, after the random paints page.
+- **Run Quick Start again…** in **General → Interface mode** and in the Easy mode box.
+- Session tab statuses **Collection**, **Kept · collection** and **Kept · random**, a colour legend under the driver list, **[Career AI]** after career AI names and **Career Mode** in the session summary.
+- **What's new in Nishizumi Paints <version>** window, shown once after an update (not on a fresh install), with **Open Career settings**, **Full release notes** and **OK**. **What's new** in **General → Actions** opens it again.
+- The update prompt shows the release's highlights under **What's new:** before you install.
+- **Clear old driver paints before fetching** on the General tab (it was only in Easy mode).
+- `NISHIZUMI_PAINTS_LOG_DIR` environment variable to put the log file in another folder.
+
+### Changed
+
+- Career AI no longer take paints from the general **Collection pool**; only **Career collections** are used for them. A general pool set to collections only no longer blocks random paints for career AI.
+- The general **Collection pool** asks **When the collections can't cover a driver:** with **Give a random paint (public showroom, then your local pool)**, **Reuse a collection paint** or **Keep their current paint**, instead of two checkboxes. Your reuse choice is no longer lost when you switch.
+- Random tab: **Step 1 • Who gets random paints?**, **Step 2 • Where do random paints come from?** with a line per choice, and Step 2 stays visible when only career AI get random paints. With **Local**, the showroom sources and the general Collection pool are greyed out and the tab says why.
+- Renamed: **Keep each driver's paint for the whole career**, **Reuse collection paints when there are more drivers than paints**, **Open TP showroom**, **Browse TP collections**, **Open cache folder**, **Real drivers**, **Skip the rest**. The duplicate **RandomPool** button on the Random tab is gone.
+- Easy and Advanced mode use the same labels: **Auto refresh paints**, **Delete live session paints when the session ends**, **Keep my own paint locally**.
+- Session tab: **Override** is now **Fixed**, in its own raspberry colour instead of the Downloaded green. Collection paints are teal, kept career paints brown. **Assign current** shows as Fixed, and **Forget** labels a paint by what it is.
+- **Favorite** and **Block** work on kept random career paints; **Forget** works on collection paints.
+- Leaving a Career Mode race deletes the career AI files from the paint folder. They come back from the kept copies in the next race. A refresh of the same race keeps them.
+- Texture reloads are grouped: each car reloads once its car paint, helmet and suit are in, or 8 seconds after its first file. One INFO line per pass sums them up; the per-car lines are debug.
+- Collection passes log one line per collection and one summary line per kind (cars, helmets, suits) with the reason for any leftovers. Per-driver lines are debug. A collection paint that fails to download gets up to two other picks.
+- Paint history keeps no copy when the new file has the same bytes as the old one.
+- The Quick Start **Use this ID** button saves the ID.
+
+### Fixed
+
+- Career races no longer turn every row green: kept career paints were shown as Override in the Downloaded green, and old career files on AI IDs 9700+ were taken for fixed paints in later races. A file now shows as Fixed or Kept only while it is still the paint of the driver in that slot.
+- One-time removal of the career AI files 7.5.0 left in the paint folder (AI IDs 9700–9999, only files identical to a kept career paint), so they no longer show up in ordinary AI races.
+- Career races, which all report SessionID 0, are no longer taken for one session.
+- A kept career paint whose cached copy is gone is replaced by the next race's paint.
+- The log file is no longer trimmed and reset after each background service restart, and the unit tests no longer write to the real log.
+
+### Upgrade
+
+- 7.5.0 Career settings are converted on the first start and logged once. A general Collection pool list used by career AI in Online mode is copied to **Career collections**. See `docs/release-notes/7.5.1.md` for the full mapping and the old-to-new label table.
+
 ## [7.5.0] - 2026-12-11
 
 ### Added

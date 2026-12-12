@@ -5,6 +5,7 @@
 - [iRacing UI Car Previews](iRacing-UI-Car-Previews)
 - [Session Tab](Session-Tab)
 - [AI Tab](AI-Tab)
+- [Career Mode AI](Career-Mode-AI)
 - [Random Tab](Random-Tab)
 - [Showroom Tab](Showroom-Tab)
 - [Online Fallback System](Online-Fallback-System)

@@ -18,6 +18,7 @@ Version 7.0 consolidates the work since 6.5 into one public release: Team-sessio
 - can switch the in-game camera to a driver by double-clicking the Session row
 - remembers random fallback favorites, blocked sources, and previous paint snapshots
 - syncs AI rosters and AI livery assets
+- gives iRacing Career Mode AI drivers random or collection paints and keeps them for the whole career
 - runs in Easy mode, Advanced mode, tray/background mode, and headless mode
 
 ## Recommended reading order
@@ -33,9 +34,10 @@ Version 7.0 consolidates the work since 6.5 into one public release: Team-sessio
 9. [Local RandomPool](Local-RandomPool)
 10. [Showroom Mapping and Collections](Showroom-Mapping-and-Collections)
 11. [AI Tab](AI-Tab)
-12. [Background and Headless Modes](Background-and-Headless-Modes)
-13. [Release 7.0](Release-7.0)
-14. [Troubleshooting](Troubleshooting)
+12. [Career Mode AI](Career-Mode-AI)
+13. [Background and Headless Modes](Background-and-Headless-Modes)
+14. [Release 7.0](Release-7.0)
+15. [Troubleshooting](Troubleshooting)
 
 ## Core concepts
 
@@ -53,7 +55,11 @@ The RandomPool is the local reusable fallback cache. It can be filled manually f
 
 ### Collection pool
 
-The app can also cache paints from Trading Paints collections. This is useful for curated themed sets that should be reused locally without relying on a live session fetch. When normal public showroom coverage is disabled, the app now keeps reusing the selected collection paints within the same session instead of leaving later targets unchanged.
+The app can also cache paints from Trading Paints collections. This is useful for curated themed sets that should be reused locally without relying on a live session fetch. The general Collection pool works only with Online. In the Random tab you choose what happens when the collections can't cover a driver: **Give a random paint (public showroom, then your local pool)**, **Reuse a collection paint**, or **Keep their current paint**. Collection paints are reused only when you choose **Reuse a collection paint**; it is not automatic.
+
+### Career Mode AI
+
+In iRacing Career races, the AI drivers can get random paints, paints from your own career collections, or both. Each driver can keep the first paint for the whole career. Career AI use only their own career collections, never the general Collection pool. See [Career Mode AI](Career-Mode-AI).
 
 ### Per-driver memory
 
@@ -75,8 +81,10 @@ Easy mode keeps only the basic screen visible:
 
 - current status
 - startup/background behavior
-- basic random fallback controls
+- basic random paint controls
+- the Career Mode AI choice
 - the minimum options needed for a new or casual user
+- **Run Quick Start again…** to go through the setup wizard again
 
 ### Advanced mode
 

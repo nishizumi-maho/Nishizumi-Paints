@@ -130,9 +130,9 @@ class SpecMapTests(unittest.TestCase):
             user = APP.SessionUser(user_id=1, directory="stockcars2 chevy")
             car_path(1, "stockcars2 chevy", paints_dir=paints).parent.mkdir(parents=True, exist_ok=True)
             car_path(1, "stockcars2 chevy", paints_dir=paints).write_bytes(b"PAINT")
-            with mock.patch.object(APP, "load_league_library", return_value=[]), mock.patch.object(
-                APP, "apply_default_spec_maps"
-            ) as apply_specs:
+            with mock.patch.dict(os.environ, {"APPDATA": str(root / "appdata")}), mock.patch.object(
+                APP, "load_league_library", return_value=[]
+            ), mock.patch.object(APP, "apply_default_spec_maps") as apply_specs:
                 written = APP.apply_post_save_extras(
                     make_session(1), [user], paints, use_default_spec_maps=False
                 )
@@ -153,7 +153,9 @@ class OrderTests(unittest.TestCase):
             return []
 
         with tempfile.TemporaryDirectory() as temp:
-            with mock.patch.object(APP, "load_league_library", return_value=[]), mock.patch.object(
+            with mock.patch.dict(os.environ, {"APPDATA": str(Path(temp) / "appdata")}), mock.patch.object(
+                APP, "load_league_library", return_value=[]
+            ), mock.patch.object(
                 APP, "apply_league_library", side_effect=league
             ), mock.patch.object(APP, "apply_default_spec_maps", side_effect=specs):
                 APP.apply_post_save_extras(make_session(1), [], Path(temp))

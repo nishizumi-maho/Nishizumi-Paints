@@ -1,5 +1,7 @@
 import gc
 import importlib.util
+import logging
+import os
 import shutil
 import sys
 import tempfile
@@ -7,6 +9,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "Nishizumi_Paintsv6_nobrowser.py"
@@ -20,6 +23,28 @@ def setUpModule():
     # Tk widgets left behind by other test modules must be collected on the main
     # thread; letting a worker thread started here collect them aborts Tcl.
     gc.collect()
+
+
+def _isolate_service_profile(testcase, tmp):
+    """Keep the real service loop away from the user's profile and log file."""
+    env = mock.patch.dict(os.environ, {"APPDATA": str(tmp / "appdata"), "NISHIZUMI_PAINTS_LOG_DIR": str(tmp / "logs")})
+    env.start()
+    testcase.addCleanup(env.stop)
+    root = logging.getLogger()
+    handlers = list(root.handlers)
+
+    def restore_handlers():
+        for handler in list(root.handlers):
+            if handler not in handlers:
+                root.removeHandler(handler)
+        for handler in handlers:
+            if handler not in root.handlers:
+                root.addHandler(handler)
+
+    testcase.addCleanup(restore_handlers)
+    testcase.addCleanup(root.setLevel, root.level)
+    testcase.addCleanup(setattr, sys, "excepthook", sys.excepthook)
+    testcase.addCleanup(setattr, threading, "excepthook", threading.excepthook)
 
 
 CAR = "porsche963gtp"
@@ -109,6 +134,7 @@ class TeamDriverSwapServiceLoopTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        _isolate_service_profile(self, self.tmp)
         self.sdk = FakeTeamSdk()
         self.calls = []
         self.processing = threading.Event()

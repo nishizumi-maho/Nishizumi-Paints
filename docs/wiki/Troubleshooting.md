@@ -80,6 +80,41 @@ Verify:
 - the accessory stages were actually queued in the logs
 - the `process all together` setting did not hide the accessory stage timing in a way you misread
 
+## Every row turned green
+
+In 7.5.0 a Career Mode race could turn every row of the Session tab green with the status **Override**. Two things caused it:
+
+- paints kept for the career were labelled Override, in the same green as Downloaded
+- career files left on AI IDs 9700 and up were taken for fixed paints in later races, including ordinary AI races
+
+Since 7.5.1:
+
+- **Fixed** (was Override) has its own raspberry colour, kept career paints show as **Kept** in brown, and collection paints as **Collection** in teal. The two-row legend under the driver list explains each colour.
+- A paint shows as Fixed or Kept only while it is still the paint of the driver in that slot.
+- Career AI files are deleted from the paint folder when you leave a career race, and the files 7.5.0 left there are removed once on the first start of 7.5.1.
+
+If rows are still green, hover a cell. Green now means a real Trading Paints paint (**Downloaded**, **Team paint** or **Driver paint**).
+
+## Career drivers did not get collection paints
+
+Check, in **Random → Career Mode AI (iRacing Career races)**:
+
+- the choice is **My collections first, random paints for the rest** or **Only my collections**; with **Random paints only**, career collections are not used
+- your collection IDs or URLs are in **Career collections (Trading Paints IDs or URLs):**; career AI never use the general **Collection pool**
+- the **Helmets** and **Suits** boxes under **Also give career drivers:** are on, if helmets or suits are missing
+- the race is a Career Mode race: the Session tab shows **Career Mode** in the summary and **[Career AI]** after the names
+
+Then check the collections themselves:
+
+- paints marked PRO, and paints with their own number painted on, are skipped
+- a collection may have no usable paint for your car; the log line `collection ... has N paint(s)` and the summary line for cars show this
+- a driver whose car paint can't come from the collections gets no collection helmet or suit either
+- with **Reuse collection paints when there are more drivers than paints** off, each paint is used once
+
+With **Only my collections**, the drivers the collections can't cover keep **iRacing's default paint**. This is expected. Choose **My collections first, random paints for the rest** to give them random paints, or turn on reuse.
+
+A driver who already has a **Kept** or **Fixed** paint keeps it. Use **Forget** on the Session tab to let them get a new paint in the next race.
+
 ## AI roster sync does not produce usable content
 
 Check:

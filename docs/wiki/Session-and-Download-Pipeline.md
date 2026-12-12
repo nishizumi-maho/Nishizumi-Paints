@@ -77,6 +77,8 @@ After download, the app:
 
 Once files are in place, the app uses the iRacing SDK texture reload path, one car at a time. Reloads are debounced per car for one second, so a car whose paint, spec, helmet, and suit land a moment apart is reloaded once instead of once per file. Reloads can also be delayed if the SDK says reload is not currently safe.
 
+From 7.5.1, during a session pass the reloads are grouped per car: a car reloads once it has its car paint, helmet and suit, after the usual settle time, or 8 seconds after its first file if one of them never comes. A spec map or decal alone does not complete the group. Files that arrive after the car's reload start a new group. The per-car reload lines are debug logging; one line per pass sums them up: `Texture reloads this pass: N car(s), M reload(s).`
+
 ## 7. Fallback resolution
 
 Only after the normal TP stage is known does the app decide which drivers still need fallback.

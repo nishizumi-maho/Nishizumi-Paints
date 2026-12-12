@@ -25,6 +25,19 @@ Upgrades use the same app ID and install path, so a newer installer can be run o
 
 From 7.3.2 the installed app can update itself: when a newer release is found it offers to download and install it, and the **Install updates automatically** preference on the General tab does it without asking. The downloaded installer is only executed after its SHA-256 matches the digest published with the release and the download stayed on GitHub's release hosts; otherwise the release page is opened instead. Automatic installation needs the packaged `.exe` — source checkouts only report that an update exists.
 
+From 7.5.1 the update prompt lists the highlights of the new release under **What's new:** before you install it. After an update, a short **What's new** window opens the first time the app window is shown on the new version. The **What's new** button on the General tab opens it again at any time.
+
+## What's new in 7.5.1
+
+- **Career Mode AI choices**: a new section on the Random tab decides what career AI drivers get: **Off – iRacing's default paints**, **Random paints only**, **My collections first, random paints for the rest**, or **Only my collections**. Career helmets and suits have their own switches, and career AI no longer use the general Collection pool.
+- **Easy mode and Quick Start**: both now have the Career Mode AI choice. **Run Quick Start again…** opens the wizard again from the General tab or the Easy mode box.
+- **Session tab colours**: new **Collection**, **Kept** and **Fixed** (was Override) statuses, each with its own colour, plus a colour legend. Career races no longer turn every row green.
+- **Career cleanup**: career AI files leave the paint folder when you leave a career race, and the files 7.5.0 left behind are removed once.
+- **Cleaner log and fewer texture reloads**, one per car in most passes.
+- **What's new**: the update prompt shows the release highlights, and a short **What's new** window opens once after an update. Open it again from the General tab.
+
+Your 7.5.0 settings are converted automatically. The [7.5.1 release notes](./docs/release-notes/7.5.1.md) list what changed, including a table of renamed labels.
+
 ## What's new in 7.5.0
 
 - **Career Mode AI paints**: give each iRacing Career Mode AI driver a fixed car, helmet and suit from a Trading Paints showroom link, a `.tga` file on disk (**Assign file...**), the current paint, or a random pick. The paint comes back in every later race of that career and never shows up in ordinary AI races.
@@ -56,15 +69,42 @@ Read the [iRacing UI Car Previews](./docs/wiki/iRacing-UI-Car-Previews.md) page 
 - Use `Random` to fetch a new random fallback result for the selected item.
 - Use `Favorite` or `Block` when the selected item came from a random fallback source.
 - Use `Restore previous` to put back the last saved local paint-history snapshot.
-- Use `Forget` to clear fixed override memory and return to the real Trading Paints or restored history source when available.
+- Use `Forget` to clear a fixed paint and return to the real Trading Paints or restored history source when available.
 
-## Random fallback quick guide
+The colour of each car, helmet and suit cell tells you where the paint came from. The same legend is shown under the driver list:
 
-1. In **Random Step 1**, choose which targets can receive fallback paints: cars, helmets, suits, real drivers, and AI.
-2. In **Random Step 2**, choose the preferred source: `Online` for public showroom downloads or `Local` for the RandomPool.
-3. In **Random Step 3**, choose public showroom sources and manage the Local RandomPool.
+| Status | Colour | Meaning |
+| --- | --- | --- |
+| ✓ Downloaded / ✓ Team paint / ↳ Driver paint | green | The driver's or team's own Trading Paints paint. |
+| ◆ Fixed | raspberry | A paint you set for this driver on the Session tab. Used every time until you use `Forget`. |
+| ★ Kept · collection / ★ Kept · random | brown | A Career Mode paint kept from an earlier race of this career. |
+| ▣ Collection | teal | A paint from your collections in this race. |
+| ↺ Random online | purple | A random paint from the Trading Paints public showroom. |
+| ↺ Random local | amber | A random paint from your local pool. |
+| ▶ Replay pack | slate | Restored from a replay pack. |
+| ↓ Downloading | blue | Being downloaded or saved now. |
+| ✕ Missing | red | No paint applied yet. |
+| ○ iRacing default | grey | iRacing's default paint. |
 
-The Local RandomPool can be filled from manual Showroom imports, collections, or optional recycling of downloaded session car paints.
+Career AI drivers have **[Career AI]** after their name.
+
+## Random paints quick guide
+
+1. In **Step 1 • Who gets random paints?**, choose which targets can receive random paints: cars, helmets, suits, real drivers, and AI.
+2. In **Career Mode AI (iRacing Career races)**, choose what career AI drivers get:
+   - **Off – iRacing's default paints**
+   - **Random paints only**
+   - **My collections first, random paints for the rest**
+   - **Only my collections**: drivers the collections can't cover keep iRacing's default paint. PRO and numbered paints are skipped.
+
+   Paste your Trading Paints collection IDs or URLs into **Career collections (Trading Paints IDs or URLs):**. Career collections work with both Online and Local. Under **Also give career drivers:**, **Helmets** and **Suits** are on the Random tab only.
+3. In **Step 2 • Where do random paints come from?**, choose **Online (recommended)** (public showroom, then your local pool) or **Local** (only your local pool).
+4. In **Step 3 • Showroom, collection pool and local pool**, choose the public showroom sources, manage the **Local random paints pool** and, with Online, the general **Collection pool**. When you list collections there, choose what happens when the collections can't cover a driver:
+   - **Give a random paint (public showroom, then your local pool)**
+   - **Reuse a collection paint**
+   - **Keep their current paint**
+
+The Local random paints pool can be filled from manual Showroom imports, collections, or optional recycling of downloaded session car paints. More detail: [Random Tab](./docs/wiki/Random-Tab.md) and [Career Mode AI](./docs/wiki/Career-Mode-AI.md).
 
 ## Team session quick guide
 
