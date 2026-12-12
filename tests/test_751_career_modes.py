@@ -174,6 +174,87 @@ class CareerConfigMigrationTests(unittest.TestCase):
         self.assertEqual(len(migration_lines), 1)
         self.assertIn("career collections first, random paints fill the rest", migration_lines[0])
 
+    def test_a_general_list_alone_is_copied_to_career_collections(self):
+        general = "https://www.tradingpaints.com/collections/view/555 777"
+        expected_list = APP.normalize_tp_collection_pool_sources_text(general)
+        cases = [
+            # (allow_showroom, repeat_when_strict) -> (mode, career repeat)
+            ((True, False), ("collections_then_random", False)),
+            ((True, True), ("collections_then_random", False)),
+            ((False, False), ("collections", False)),
+            ((False, True), ("collections", True)),
+        ]
+        for (allow, repeat), (mode, career_repeat) in cases:
+            with self.subTest(allow=allow, repeat=repeat):
+                config = self._load({
+                    "random_fallback_career_ai": True,
+                    "career_ai_collection_repeat": True,
+                    "tp_fallback_mode": "online",
+                    "tp_collection_pool_sources": general,
+                    "tp_collection_pool_allow_showroom_fallback": allow,
+                    "tp_collection_pool_repeat_when_strict": repeat,
+                })
+                self.assertEqual(config.career_ai_collection_sources, expected_list)
+                self.assertEqual(APP.parse_tp_collection_ids_from_text(config.career_ai_collection_sources), ["555", "777"])
+                self.assertEqual(config.career_ai_paint_source, mode)
+                self.assertIs(config.career_ai_collection_repeat, career_repeat)
+                self.assertTrue(config.random_fallback_career_ai)
+                # The general list and its switches are untouched.
+                self.assertEqual(config.tp_collection_pool_sources, expected_list)
+                self.assertIs(config.tp_collection_pool_allow_showroom_fallback, allow)
+                self.assertIs(config.tp_collection_pool_repeat_when_strict, bool(repeat and not allow))
+                raw = self._saved_raw(config)
+                self.assertEqual(raw["career_ai_collection_sources"], expected_list)
+                self.assertEqual(raw["tp_collection_pool_sources"], expected_list)
+
+    def test_the_general_list_is_copied_with_the_default_random_switch(self):
+        config = self._load({"tp_collection_pool_sources": "555"})
+        self.assertEqual(APP.parse_tp_collection_ids_from_text(config.career_ai_collection_sources), ["555"])
+        self.assertEqual(config.career_ai_paint_source, "collections_then_random")
+
+    def test_no_copy_cases(self):
+        cases = [
+            ("local mode", {"random_fallback_career_ai": True, "tp_fallback_mode": "local", "tp_collection_pool_sources": "555"}, "random", ""),
+            (
+                "career list already set",
+                {"random_fallback_career_ai": True, "tp_fallback_mode": "online", "tp_collection_pool_sources": "555", "career_ai_collection_sources": "999"},
+                "collections_then_random",
+                "999",
+            ),
+            ("random off", {"random_fallback_career_ai": False, "tp_fallback_mode": "online", "tp_collection_pool_sources": "555"}, "off", ""),
+            ("no general list", {"random_fallback_career_ai": True, "tp_fallback_mode": "online"}, "random", ""),
+            (
+                "already migrated",
+                {
+                    "random_fallback_career_ai": True,
+                    "tp_fallback_mode": "online",
+                    "tp_collection_pool_sources": "555",
+                    "tp_collection_pool_allow_showroom_fallback": False,
+                    "career_ai_paint_source": "random",
+                    "career_ai_collection_repeat": True,
+                },
+                "random",
+                "",
+            ),
+        ]
+        for name, raw, mode, career_ids in cases:
+            with self.subTest(name):
+                config = self._load(raw)
+                self.assertEqual(config.career_ai_paint_source, mode)
+                self.assertEqual(" ".join(APP.parse_tp_collection_ids_from_text(config.career_ai_collection_sources)), career_ids)
+                self.assertEqual(APP.parse_tp_collection_ids_from_text(config.tp_collection_pool_sources), ["555"] if "555" in json.dumps(raw) else [])
+        already = self._load(cases[-1][1])
+        self.assertTrue(already.career_ai_collection_repeat)
+
+    def test_the_copy_is_in_the_migration_log(self):
+        with mock.patch.object(APP, "_CAREER_AI_PAINT_SOURCE_MIGRATION_LOGGED", False):
+            with self.assertLogs(level="INFO") as captured:
+                self._load({"tp_fallback_mode": "online", "tp_collection_pool_sources": "555"})
+        (line,) = [line for line in captured.output if "Career Mode AI settings updated" in line]
+        self.assertIn("copied to Career collections", line)
+        self.assertIn("(555)", line)
+        self.assertIn("career collections first, random paints fill the rest", line)
+
     def test_defaults(self):
         config = APP.AppConfig()
         self.assertEqual(config.career_ai_paint_source, "random")
@@ -840,6 +921,31 @@ class CollectionPassTests(unittest.TestCase):
             f"Career collections: cars 0/2: 2 with no usable paint for {CAR} in these collections; random paints fill the rest.",
             logs,
         )
+
+
+class SharedCollectionCacheTests(unittest.TestCase):
+    def test_a_pass_keeps_the_other_lists_cache(self):
+        tmp = Path(tempfile.mkdtemp(prefix="nishizumi-751-reconcile-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        pool = tmp / "pool"
+        for collection_id in ("555", "999", "123"):
+            (pool / collection_id).mkdir(parents=True)
+            (pool / collection_id / "car.tga").write_bytes(b"x")
+        with mock.patch.object(APP, "default_tp_collection_pool_dir", lambda: pool), mock.patch.object(
+            APP, "fetch_tp_collection_pool", lambda ids, *a, **k: {cid: [] for cid in ids}
+        ):
+            APP.apply_tp_collection_pool_fallbacks(
+                session=_session(),
+                saved=[],
+                paints_dir=tmp / "paint",
+                temp_dir=tmp / "temp",
+                collection_ids=["999"],
+                enable_real_drivers=False,
+                enable_ai=True,
+                sync_my_livery_from_server=False,
+                keep_cached_collection_ids=["555"],
+            )
+        self.assertEqual(sorted(child.name for child in pool.iterdir()), ["555", "999"])
 
 
 if __name__ == "__main__":

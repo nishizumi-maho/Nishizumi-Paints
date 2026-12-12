@@ -21613,18 +21613,30 @@ def _log_career_ai_paint_source_migration_once(
     repeat: bool,
     helmets: bool,
     suits: bool,
+    *,
+    copied_general_list: bool = False,
 ) -> None:
     global _CAREER_AI_PAINT_SOURCE_MIGRATION_LOGGED
     if _CAREER_AI_PAINT_SOURCE_MIGRATION_LOGGED:
         return
     _CAREER_AI_PAINT_SOURCE_MIGRATION_LOGGED = True
     collections = parse_tp_collection_ids_from_text(collection_sources)
+    if copied_general_list:
+        before = "only a general collection list"
+        copied = (
+            f" Career AI no longer use the general Collection pool, so your general collection list "
+            f"({', '.join(collections)}) was copied to Career collections; the general list is unchanged."
+        )
+    else:
+        before = f"career collections {', '.join(collections)}" if collections else "no career collections"
+        copied = ""
     logging.info(
-        "Career Mode AI settings updated for 7.5.1: random paints %s and %s became %s%s. Career helmets %s and suits %s, as the AI switches were.",
+        "Career Mode AI settings updated for 7.5.1: random paints %s and %s became %s%s.%s Career helmets %s and suits %s, as the AI switches were.",
         "on" if random_on else "off",
-        f"career collections {', '.join(collections)}" if collections else "no career collections",
+        before,
         _career_ai_paint_source_effective_text(mode, bool(collections)),
         f" (repeat paints when they run out: {'on' if repeat else 'off'})" if mode in {"collections", "collections_then_random"} and collections else "",
+        copied,
         "on" if helmets else "off",
         "on" if suits else "off",
     )
@@ -27196,9 +27208,26 @@ class ConfigStore:
             # Settings from 7.5.0 or older: one paint source from the old switches, and
             # the career helmet and suit switches from the ordinary AI ones they used.
             legacy_random_career_ai = bool(raw.get("random_fallback_career_ai", True))
-            config.career_ai_paint_source = career_ai_paint_source_from_legacy(
-                legacy_random_career_ai, parse_tp_collection_ids_from_text(config.career_ai_collection_sources)
+            copied_general_list = bool(
+                legacy_random_career_ai
+                and not parse_tp_collection_ids_from_text(config.career_ai_collection_sources)
+                and parse_tp_collection_ids_from_text(config.tp_collection_pool_sources)
+                and config.tp_fallback_mode == "online"
             )
+            if copied_general_list:
+                # 7.5.0 gave career AI paints from the general Collection pool (Online
+                # only). 7.5.1 keeps career AI out of it, so the list moves with them.
+                config.career_ai_collection_sources = normalize_tp_collection_pool_sources_text(config.tp_collection_pool_sources)
+                if config.tp_collection_pool_allow_showroom_fallback:
+                    config.career_ai_paint_source = "collections_then_random"
+                    config.career_ai_collection_repeat = False
+                else:
+                    config.career_ai_paint_source = "collections"
+                    config.career_ai_collection_repeat = bool(config.tp_collection_pool_repeat_when_strict)
+            else:
+                config.career_ai_paint_source = career_ai_paint_source_from_legacy(
+                    legacy_random_career_ai, parse_tp_collection_ids_from_text(config.career_ai_collection_sources)
+                )
             config.career_ai_helmets = bool(config.random_helmets_ai)
             config.career_ai_suits = bool(config.random_suits_ai)
             _log_career_ai_paint_source_migration_once(
@@ -27208,6 +27237,7 @@ class ConfigStore:
                 config.career_ai_collection_repeat,
                 config.career_ai_helmets,
                 config.career_ai_suits,
+                copied_general_list=copied_general_list,
             )
         else:
             config.career_ai_paint_source = normalize_career_ai_paint_source(getattr(config, "career_ai_paint_source", "random"))
