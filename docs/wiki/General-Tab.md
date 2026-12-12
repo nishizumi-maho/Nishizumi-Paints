@@ -21,6 +21,8 @@ This section lets the user switch between:
 
 Changing modes does not reset configuration. It only changes what the UI exposes.
 
+**Run Quick Start again…** opens the [Quick Start Wizard](Quick-Start-Wizard) again. The Easy mode box has the same button.
+
 ## Startup and background
 
 The main startup controls are:
@@ -30,16 +32,51 @@ The main startup controls are:
 - `Keep running in background on close`
 - `Auto refresh paints`
 - `Check for updates automatically`
+- `Install updates automatically`
 
-Easy mode also exposes the essential startup/background controls directly, but the same underlying config values are shared with this tab.
+Easy mode also exposes the essential startup/background controls directly, with the same labels, and the same underlying config values are shared with this tab.
+
+## Updates and What's new
+
+With **Check for updates automatically** on, the app looks for a new release on GitHub. When it finds one, the update prompt shows:
+
+- your version and the new version
+- **What's new:** with up to six short points from the **Highlights** of the new release notes
+- the question whether to install now, open the release page, or wait
+
+With **Install updates automatically** on, the app installs a verified update without asking.
+
+After an update, the first time the main window is shown on the new version, a small **What's new in Nishizumi Paints <version>** window lists the main changes of every version since the one you had, newest first. If the app started minimized or with Windows, the window waits until you open the main window. It has:
+
+- **Full release notes**: opens the release page on GitHub
+- **Open Career settings**: shown when 7.5.1 is in the list; goes to the Career Mode AI section (the Random tab, or the Easy page in Easy mode)
+- **OK**
+
+The window opens once per version. A fresh install does not show it. Settings from 7.5.0 or older count as 7.5.0, so people who update from them see the 7.5.1 list.
+
+The **What's new** button next to the update options opens the window for the current version at any time.
+
+The What's new window belongs to the app window; the headless service never shows it. See [Background and Headless Modes](Background-and-Headless-Modes) for how it updates.
+
+### For maintainers: the Highlights section
+
+The update prompt reads the highlights from the GitHub release body, which is `docs/release-notes/<version>.md`. Every release note must start with a `## Highlights` section:
+
+- 4 to 6 bullets, each starting with `- `
+- plain English, at most about 110 characters each; longer bullets are cut
+- no nested bullets; links and bold text are shown as plain text
+- the next heading ends the section
+
+The app takes the bullets under the first heading named `Highlights` or `What's new`. Without one, it takes the first bullet list in the notes, which may not be what you want. The What's new window after an update uses its own short list in the app (`WHATS_NEW` in `Nishizumi_Paintsv6_nobrowser.py`), so add an entry there for every release too. See [Build and Release](Build-and-Release).
 
 ## Session protection and self behavior
 
 This area controls how the app treats the local user and live-session paint cleanup. Depending on the current build, it can include settings such as:
 
-- keep my livery locally
+- keep my own paint locally
 - update my own paints
-- delete live session paints
+- delete live session paints when the session ends
+- clear old driver paints before fetching
 - do not apply random paints in team events
 - do not apply random paints to myself
 - use driver personal car when team car is missing

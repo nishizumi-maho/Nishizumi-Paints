@@ -45,6 +45,31 @@ Examples of other runtime files include:
 
 These are state files, not repository assets.
 
+### Driver fixed and kept paints
+
+`.nishizumi_driver_paint_overrides.json` lists the fixed paints set on the Session tab and the paints kept for Career Mode AI drivers.
+
+- An entry for a real driver or an ordinary AI driver is keyed by user ID.
+- An entry for a Career Mode AI driver has the scope `career:<name>`, so it is stored by driver name and car instead of by ID. Ordinary AI races use the same 9700+ IDs, so a career paint never shows up in them.
+- The entry's `source` tells how the paint was set: `career_random` or `career_collection` for a paint kept automatically, other values for a paint you set on the Session tab. The Session tab shows the first two as **Kept** and the others as **Fixed**.
+
+The paint files themselves are cached in `%APPDATA%\Nishizumi-Paints\DriverOverrides`, so a fixed or kept paint can be copied back to the iRacing paint folder in every later session:
+
+- `DriverOverrides\<kind>\<user id>\<car folder or driver>\<scheme>\` for real drivers and ordinary AI
+- `DriverOverrides\<kind>\career_<name>\<car folder or driver>\<scheme>\` for Career Mode AI drivers
+
+`<kind>` is `car`, `helmet` or `suit`. A car folder holds `car.tga`, plus `car_spec.mip` and `decal.tga` when the paint has them. A helmet or suit folder holds `helmet.tga` or `suit.tga`.
+
+### Career AI cleanup marker
+
+- `%APPDATA%\Nishizumi-Paints\career-ai-leftovers-cleaned.marker`
+
+7.5.1 removes the career AI files that 7.5.0 left in the iRacing paint folder, once per paint folder. It deletes only files for AI IDs 9700–9999 with exactly the same bytes as a cached career paint in `DriverOverrides`. The marker is a small JSON file that lists the paint folders already done. Delete it to run the cleanup again on the next start.
+
+### Log file
+
+The log file is `%APPDATA%\Nishizumi-Paints\logs\nishizumi-paints.log`. Set the environment variable `NISHIZUMI_PAINTS_LOG_DIR` to a folder path to write the log there instead. The unit tests use it to keep their logs out of your real log.
+
 ## iRacing UI preview mirror
 
 The always-on iRacing UI car previews keep a durable copy of your own Trading Paints assets in:
@@ -64,6 +89,8 @@ Local fallback content uses different folders:
 - `%APPDATA%\Nishizumi-Paints\AiLiveries`
 - `%APPDATA%\Nishizumi-Paints\DriverOverrides`
 - `%APPDATA%\Nishizumi-Paints\PaintHistory`
+
+`CollectionPool` is shared by the general Collection pool and the career collections. Removing a collection from one list deletes its cached paints only when the other list does not use it either. `PaintHistory` keeps no copy when a new file has the same bytes as the old one.
 
 Notice that some runtime folders use `Nishizumi-Paints` while the settings path uses `NishizumiPaints`. That is part of the current historical path layout preserved by the app.
 

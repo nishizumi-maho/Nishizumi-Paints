@@ -16,19 +16,31 @@ The app still contains legacy authenticated showroom logic, but the public direc
 
 At a high level, the app tries to resolve a driver like this:
 
-1. normal Trading Paints manifest result if one exists
-2. collection-pool fallback first when curated collection IDs are configured
-3. public online fallback if enabled and the driver is eligible
-4. local RandomPool fallback if the online path cannot provide a usable result
+1. normal Trading Paints manifest result if one exists, and fixed or kept paints from the Session tab
+2. in a Career Mode race only: the career collections for career AI drivers, when the Career Mode AI choice is **My collections first, random paints for the rest** or **Only my collections** (Online and Local)
+3. the general collection pool when collection IDs are configured (Online only; never for career AI)
+4. public online fallback if enabled and the driver is eligible
+5. local RandomPool fallback if the online path cannot provide a usable result
+
+With Local selected in Random Step 2, steps 3 and 4 are skipped and step 5 is the random source.
+
+Career AI drivers get steps 4 and 5 only with **Random paints only** or **My collections first, random paints for the rest**. With **Only my collections**, the drivers the career collections can't cover keep iRacing's default paint. See [Career Mode AI](Career-Mode-AI).
 
 That is why the Random tab, General tab, and Showroom tab all affect the final outcome even though the live work happens automatically.
 
 ## Collection pool behavior
 
-When collection IDs are configured, the app tries those curated paints before the normal public showroom.
+When collection IDs are configured and Random Step 2 is Online, the app tries those curated paints before the normal public showroom. The Random tab asks **When the collections can't cover a driver:**
 
-- if normal public showroom coverage stays enabled, the collection pool behaves as a preferred first pass and the public showroom can still cover any target the curated pool misses
-- if normal public showroom coverage is disabled, the app stays collection-only and now repeats the selected collection paints within the same session after the unused curated options run out
+- **Give a random paint (public showroom, then your local pool)**: the collection pool is a preferred first pass, and the public showroom and then the local pool cover any target the curated pool misses.
+- **Reuse a collection paint**: collections only. When the unused collection paints run out, the least-used ones are reused within the same session. Drivers whose car model the collections lack keep their current paint.
+- **Keep their current paint**: collections only. Each collection paint is used once, and drivers the collections can't cover keep their current paint.
+
+Collection paints are reused only with **Reuse a collection paint**. Turning off random paints from the showroom does not reuse them by itself.
+
+A general pool set to collections only does not stop random paints for career AI. Their own Career Mode AI choice decides.
+
+The log has one line per collection with its paint count, and one summary line each for cars, helmets and suits, with the reason for any drivers left over. When a collection paint fails to download, the app tries up to two other paints from the collections.
 
 ## Public showroom cars
 

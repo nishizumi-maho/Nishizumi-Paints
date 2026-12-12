@@ -7,9 +7,33 @@ The Quick Start wizard is the intended first-run path for the app. It is designe
 - Easy mode or Advanced mode
 - iRacing Documents folder only when automatic detection fails
 - AI member ID
-- random fallback scope for cars, helmets, and suits
+- random paint scope for cars, helmets, and suits
+- what Career Mode AI drivers get
 - startup and background behavior
-- default fallback mode and safe worker defaults
+- default random paint source and safe worker defaults
+
+## Pages
+
+The pages come in this order. The footer shows `Step N of M`.
+
+1. **Startup mode**: start minimized, keep running in the background.
+2. **Interface mode**: Easy mode or Advanced mode.
+3. **iRacing Documents folder**: only when automatic detection fails. You cannot go on until the folder is confirmed.
+4. **Download worker mode**.
+5. **Random paints** (called **Missing paint fallback** before 7.5.1): the same targets as Random Step 1, and Online or Local.
+6. **Career Mode AI**: what AI drivers in iRacing Career races get. The page explains that iRacing gives career AI its default paints, and that Nishizumi Paints can give each career driver a paint for the whole career. It has the same four choices as the Random tab (**Off – iRacing's default paints**, **Random paints only**, **My collections first, random paints for the rest**, **Only my collections**), the career collections field and **Keep each driver's paint for the whole career**.
+7. **iRacing ID for AI collections**: the last page, so the button changes to `Finish`.
+
+Every choice is saved as soon as you click it, because the wizard uses the same settings as the main window. **Skip the rest** (was **Skip**) and closing the window both finish the wizard with what you have chosen so far.
+
+## Run Quick Start again
+
+The wizard opens by itself only on the first start. To go through it again, press **Run Quick Start again…**:
+
+- in Advanced mode: **General → Interface mode**
+- in Easy mode: the Easy mode box
+
+Running it again does not reset your settings. Finishing it does apply the interface mode chosen on its page, with the Easy mode side effect described under [Safe defaults](#safe-defaults-applied-by-the-wizard).
 
 ## Easy mode versus Advanced mode
 
@@ -20,7 +44,7 @@ Choose Easy mode when the goal is:
 - quick setup
 - minimal visual clutter
 - safe defaults
-- keeping only the most important monitoring and random fallback controls visible
+- keeping only the most important monitoring, random paint and Career Mode AI controls visible
 
 Easy mode still gives access to the core fallback behavior. The app does not become weaker; it simply hides most of the advanced panels.
 
@@ -49,7 +73,7 @@ If the folder is wrong, the app can still run, but the saved paints will go to t
 
 ## AI member ID
 
-The app uses an iRacing member ID to discover AI-related collection content and to keep the AI tab ready immediately after setup. The wizard asks for that value up front so the user does not need to dig for it later.
+The app uses an iRacing member ID to discover AI-related collection content and to keep the AI tab ready immediately after setup. The wizard asks for that value up front so the user does not need to dig for it later. **Use this ID** saves it.
 
 In the normal flow this is the final wizard page, so the action button changes to `Finish` here.
 
@@ -64,6 +88,9 @@ The current flow defaults to:
 - random helmets enabled
 - random suits enabled
 - safe worker mode available for general downloading
+- Career Mode AI: **Random paints only**, with **Keep each driver's paint for the whole career** on
+
+When you finish the wizard with **Easy mode** chosen, it also sets **Online fallback lanes** on the General tab to **Safe** (one car model at a time). Choose Advanced mode, or change the lanes on the General tab later, if you want faster online random paints.
 
 ## Automatic car identity
 
