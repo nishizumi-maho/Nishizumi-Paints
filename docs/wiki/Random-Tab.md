@@ -7,7 +7,7 @@ In 7.5.1 the page reads from top to bottom:
 1. **Step 1 • Who gets random paints?**
 2. **Career Mode AI (iRacing Career races)**
 3. **Step 2 • Where do random paints come from?**
-4. **Step 3**: public showroom sources, the general Collection pool and the Local Random paints pool.
+4. **Step 3 • Showroom, collection pool and local pool**: the public showroom sources, the general Collection pool and the Local random paints pool.
 
 ## Step 1: Who gets random paints?
 
@@ -35,12 +35,12 @@ The **AI** boxes in Step 1 are for ordinary AI races. Career Mode AI drivers hav
 Other tabs change who gets random paints too:
 
 - General: **Do not apply random paints in team events** and **Do not apply random paints to myself**.
-- AI: the **Do not download random AI cars/helmets/suits** boxes for Trading Paints collection rosters.
+- AI: the **Do not download random AI cars/helmets/suits** boxes in **Random paints on TP collection rosters** for Trading Paints collection rosters.
 - A local AI roster turns random AI paints off for that roster, so its paints stay stable.
 
 ## Career Mode AI (iRacing Career races)
 
-This full-width section sits right after Step 1. It decides what AI drivers in iRacing Career races get:
+This full-width section sits right after Step 1. It asks **What should Career AI drivers get?** and decides what AI drivers in iRacing Career races get:
 
 - **Off – iRacing's default paints**
 - **Random paints only**
@@ -49,8 +49,8 @@ This full-width section sits right after Step 1. It decides what AI drivers in i
 
 The section also holds:
 
-- career helmet and suit switches, separate from the AI boxes in Step 1
-- the career collections field, with **Browse TP collections**; it is used only by the two collection choices
+- **Also give career drivers:** with **Helmets** and **Suits**, separate from the AI boxes in Step 1
+- **Career collections (Trading Paints IDs or URLs):**, with **Browse TP collections** and **Check collections**; it is used only by the two collection choices
 - **Reuse collection paints when there are more drivers than paints**, also only for the two collection choices
 - **Keep each driver's paint for the whole career**, greyed out when the choice is Off
 - a hint: to give one driver a specific paint, use Session tab → Driver fixed paints
@@ -61,12 +61,12 @@ Career collections work with both Online and Local. The full behaviour is on the
 
 Step 2 has two choices, each with a one-line description:
 
-- **Online**: the Trading Paints public showroom, with your local pool as backup.
-- **Local**: only paints already in your local RandomPool.
+- **Online (recommended)**: the Trading Paints public showroom, with your local pool as backup.
+- **Local**: only paints already in your local random pool.
 
 Step 2 stays visible when only Career Mode AI get random paints, because career drivers use the same source.
 
-When you switch to Local, the app asks you to confirm and recommends Online.
+When you switch to Local, the app asks **Switch back to Online (recommended)?**; choosing Yes returns to Online.
 
 The detailed source behavior is handled by Step 3, the General tab worker and lane options, and whether the RandomPool or collection pool already contains usable assets.
 
@@ -94,7 +94,7 @@ Removing a collection from the general list also deletes its cached paints, unle
 
 ## Favorites and blocklist
 
-Random fallback now keeps a local preference file for sources you explicitly mark from the Session tab.
+Random paints now keep a local preference file for sources you explicitly mark from the Session tab.
 
 - `Favorite` makes that source the first pick the next time the same item type is randomized. It is used once per session: later drivers in the same session get other paints.
 - `Block` removes that source from future random choices.
@@ -103,13 +103,13 @@ Random fallback now keeps a local preference file for sources you explicitly mar
 
 The preference system applies to public showroom random choices and to the Local RandomPool. A blocked source is skipped even if it is present in the local pool.
 
-## Step 3: Showroom sources, Collection pool and Local RandomPool
+## Step 3 • Showroom, collection pool and local pool
 
 Step 3 groups the supporting systems together:
 
-- the public showroom sources (Trending, Newest, Most favorited, Most raced) with **Open TP showroom**
-- the general **Collection pool**
-- the Local Random paints pool section
+- **Showroom sources (Online only)**: the public showroom sources (Trending, Newest, Most favorited, Most raced) with **Open TP showroom**
+- **Collection pool (Online only, not used for Career Mode AI)**: the general collection pool
+- **Local random paints pool (used by Local, and as the Online backup)**
 
 A sentence at the top says whether online random paints are on, and why not when they are off: Step 2 is Local, or nothing is ticked in Step 1.
 
@@ -127,9 +127,9 @@ Other buttons: **Remove selected**, **Clear list**, **Browse TP collections** (o
 
 Career AI never use this list. They use the career collections in the Career Mode AI section.
 
-## Local Random paints pool
+## Local random paints pool (used by Local, and as the Online backup)
 
-The Local Random paints pool is the app’s reusable local cache of fallback assets.
+The local random paints pool is the app’s reusable local cache of fallback assets.
 
 It now lives here instead of the General tab because it is fundamentally a fallback-system feature, not a generic app setting.
 
@@ -155,4 +155,4 @@ That means:
 
 In Easy mode, the text around the random paint controls is intentionally simpler. The intent is to tell the user, clearly, that the app can assign a random paint to a driver who does not have a usable Trading Paints paint, using Online or Local mode according to the selected source.
 
-A summary line in Easy mode shows the current source (Online or Local) and how many collections are used, and points to Advanced → Random for changes. Easy mode also has a small **Career Mode AI** box with the same four choices, the career collections field and **Keep each driver's paint for the whole career**.
+A summary line in Easy mode shows the current source (Online or Local) and how many collections are used, and points to Advanced → Random for changes. The Easy mode box also has **Run Quick Start again…**, and the **Random paints** box has a small **Career Mode AI** box with the same four choices, **Career collections (Trading Paints IDs or URLs):** and **Keep each driver's paint for the whole career**.

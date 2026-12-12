@@ -89,7 +89,7 @@ In 7.5.0 a Career Mode race could turn every row of the Session tab green with t
 
 Since 7.5.1:
 
-- **Fixed** (was Override) has its own raspberry colour, kept career paints show as **Kept** in brown, and collection paints as **Collection** in teal. The legend under the driver list explains each colour.
+- **Fixed** (was Override) has its own raspberry colour, kept career paints show as **Kept** in brown, and collection paints as **Collection** in teal. The two-row legend under the driver list explains each colour.
 - A paint shows as Fixed or Kept only while it is still the paint of the driver in that slot.
 - Career AI files are deleted from the paint folder when you leave a career race, and the files 7.5.0 left there are removed once on the first start of 7.5.1.
 
@@ -100,8 +100,8 @@ If rows are still green, hover a cell. Green now means a real Trading Paints pai
 Check, in **Random → Career Mode AI (iRacing Career races)**:
 
 - the choice is **My collections first, random paints for the rest** or **Only my collections**; with **Random paints only**, career collections are not used
-- your collection IDs or URLs are in the career collections field; career AI never use the general **Collection pool**
-- the career helmet and suit switches are on, if helmets or suits are missing
+- your collection IDs or URLs are in **Career collections (Trading Paints IDs or URLs):**; career AI never use the general **Collection pool**
+- the **Helmets** and **Suits** boxes under **Also give career drivers:** are on, if helmets or suits are missing
 - the race is a Career Mode race: the Session tab shows **Career Mode** in the summary and **[Career AI]** after the names
 
 Then check the collections themselves:

@@ -42,7 +42,7 @@ That is why the wizard and Random tab include separate AI toggles instead of tre
 
 ### Career Mode AI
 
-AI drivers in iRacing Career races (AI roster `Career Roster`) have their own setting. The AI boxes in Random Step 1, and the **Do not download random AI cars/helmets/suits** boxes on this tab, do not apply to them. Their choice is in **Random → Career Mode AI (iRacing Career races)**: **Off – iRacing's default paints**, **Random paints only**, **My collections first, random paints for the rest**, or **Only my collections**, with their own helmet and suit switches.
+AI drivers in iRacing Career races (AI roster `Career Roster`) have their own setting. The AI boxes in Random Step 1, and the **Random paints on TP collection rosters** box on this tab with its **Do not download random AI cars/helmets/suits** checkboxes, do not apply to them. Their choice is in **Random → Career Mode AI (iRacing Career races)**: **Off – iRacing's default paints**, **Random paints only**, **My collections first, random paints for the rest**, or **Only my collections**, with their own **Helmets** and **Suits** switches under **Also give career drivers:**.
 
 See [Career Mode AI](Career-Mode-AI).
 

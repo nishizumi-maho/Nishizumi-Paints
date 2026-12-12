@@ -19,7 +19,7 @@ In a Career Mode race, the session summary says **Career Mode** and each career 
 
 ## Status colours
 
-Each car, helmet and suit cell shows where its paint came from. The row takes the colour of its most important status. A one-line legend under the driver list shows the colours.
+Each car, helmet and suit cell shows where its paint came from. The row takes the colour of its most important status. A colour legend under the driver list, shown in two rows, explains the colours.
 
 | Status | Colour | Meaning |
 | --- | --- | --- |

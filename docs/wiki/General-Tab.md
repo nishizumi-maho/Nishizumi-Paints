@@ -48,19 +48,19 @@ With **Install updates automatically** on, the app installs a verified update wi
 
 After an update, the first time the main window is shown on the new version, a small **What's new in Nishizumi Paints <version>** window lists the main changes of every version since the one you had, newest first. If the app started minimized or with Windows, the window waits until you open the main window. It has:
 
-- **Full release notes**: opens the release page on GitHub
 - **Open Career settings**: shown when 7.5.1 is in the list; goes to the Career Mode AI section (the Random tab, or the Easy page in Easy mode)
+- **Full release notes**: opens the release page on GitHub
 - **OK**
 
 The window opens once per version. A fresh install does not show it. Settings from 7.5.0 or older count as 7.5.0, so people who update from them see the 7.5.1 list.
 
-The **What's new** button next to the update options opens the window for the current version at any time.
+The **What's new** button in **Actions** opens the window for the current version at any time.
 
 The What's new window belongs to the app window; the headless service never shows it. See [Background and Headless Modes](Background-and-Headless-Modes) for how it updates.
 
 ### For maintainers: the Highlights section
 
-The update prompt reads the highlights from the GitHub release body, which is `docs/release-notes/<version>.md`. Every release note must start with a `## Highlights` section:
+The update prompt reads the highlights from the GitHub release body, which is `docs/release-notes/<version>.md`. Every release note must contain a `## Highlights` section, after the release title:
 
 - 4 to 6 bullets, each starting with `- `
 - plain English, at most about 110 characters each; longer bullets are cut
@@ -73,10 +73,10 @@ The app takes the bullets under the first heading named `Highlights` or `What's 
 
 This area controls how the app treats the local user and live-session paint cleanup. Depending on the current build, it can include settings such as:
 
-- keep my own paint locally
-- update my own paints
-- delete live session paints when the session ends
-- clear old driver paints before fetching
+- **Keep my own paint locally**
+- **Update my own paints**
+- **Delete live session paints when the session ends**
+- **Clear old driver paints before fetching**
 - do not apply random paints in team events
 - do not apply random paints to myself
 - use driver personal car when team car is missing
@@ -147,7 +147,7 @@ Every car model in the session at once. This is the fastest lane mode. In a sing
 The section also holds two online-fallback toggles:
 
 - **Process cars, helmets, and suits together online**: helmets and suits are fetched while the car lanes run, instead of after them.
-- **Give timed-out online fallbacks one final online retry before local fallback**: a car, helmet, or suit whose download failed gets one more online try after the lanes finish. Only what is still missing after that comes from the local pool.
+- **Give a timed-out online random paint one more online try before using the local pool**: a car, helmet, or suit whose download failed gets one more online try after the lanes finish. Only what is still missing after that comes from the local pool.
 
 Before 7.3.6 these four settings were saved but not used: the online fallback handled one driver at a time.
 

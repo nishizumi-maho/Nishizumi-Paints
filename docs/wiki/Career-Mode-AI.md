@@ -13,7 +13,7 @@ Career Mode AI paints were added in 7.5.0. Version 7.5.1 replaced the career swi
 
 ## Choosing where the paints come from
 
-The setting is in **Random → Career Mode AI (iRacing Career races)**, right after Step 1. Easy mode and the Quick Start show the same choice.
+The setting is in **Random → Career Mode AI (iRacing Career races)**, right after Step 1. It asks **What should Career AI drivers get?** Easy mode and the Quick Start show the same choice.
 
 | Choice | What career AI drivers get |
 | --- | --- |
@@ -26,14 +26,14 @@ The default for a new install is **Random paints only**.
 
 Random paints come from the source picked in **Step 2 • Where do random paints come from?**:
 
-- **Online**: the Trading Paints public showroom, then your local pool.
+- **Online (recommended)**: the Trading Paints public showroom, then your local pool.
 - **Local**: only your local pool.
 
 Step 2 stays visible when only the career choice is on, because career drivers use it too.
 
 ## Career collections
 
-Paste one or more Trading Paints collection IDs or URLs into the career collections field of the same section. Use **Browse TP collections** to find collections on the Trading Paints site.
+Paste one or more Trading Paints collection IDs or URLs into **Career collections (Trading Paints IDs or URLs):** in the same section. Use **Browse TP collections** to find collections on the Trading Paints site, and **Check collections** to test the list.
 
 - Career collections are used only for career AI drivers. Real drivers and ordinary AI races use the general **Collection pool** in Step 3.
 - Career AI never take paints from the general Collection pool. A general pool set to collections only does not block random paints for career AI either.
@@ -62,7 +62,7 @@ To change a kept paint, use **Random** or **Assign...** on the Session tab. **Fo
 
 ## Helmets and suits
 
-Career AI have their own helmet and suit switches in the Career Mode AI section. They decide whether career drivers get helmets and suits, from the collections or as random paints.
+Under **Also give career drivers:**, the **Helmets** and **Suits** switches decide whether career drivers get helmets and suits, from the collections or as random paints.
 
 The AI boxes under **Random helmets** and **Random suits** in Step 1 are for ordinary AI races only. Until 7.5.0 they also decided career helmets and suits; the update copies their values into the new career switches.
 
@@ -100,8 +100,8 @@ In the race where a paint is first picked, the row shows where it came from (**C
 
 ## Easy mode and Quick Start
 
-- Easy mode has a small **Career Mode AI** box with the four choices, the career collections field and **Keep each driver's paint for the whole career**. Reuse and the career helmet and suit switches are on the Random tab in Advanced mode.
-- The Quick Start has a **Career Mode AI** page after the random paints page. Users who finished the wizard before can open it again with **Run Quick Start again…** in **General → Interface mode** or in the Easy mode box.
+- Easy mode has a small **Career Mode AI** box with the four choices, **Career collections (Trading Paints IDs or URLs):** and **Keep each driver's paint for the whole career**. Reuse and **Also give career drivers:** (**Helmets** and **Suits**) are on the Random tab in Advanced mode only.
+- The Quick Start has a **Career Mode AI** page after the random paints page and before the iRacing ID page. Users who finished the wizard before can open it again with **Run Quick Start again…** in **General → Interface mode** or in the Easy mode box.
 
 ## Upgrading from 7.5.0
 

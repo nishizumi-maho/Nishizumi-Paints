@@ -97,14 +97,14 @@ Career AI drivers have **[Career AI]** after their name.
    - **My collections first, random paints for the rest**
    - **Only my collections**: drivers the collections can't cover keep iRacing's default paint. PRO and numbered paints are skipped.
 
-   Paste your Trading Paints collection IDs or URLs in the career collections field. Career collections work with both Online and Local.
-3. In **Step 2 • Where do random paints come from?**, choose `Online` (public showroom, then your local pool) or `Local` (only your local pool).
-4. In **Step 3**, choose the public showroom sources, manage the Local RandomPool and, with `Online`, the general **Collection pool**. When you list collections there, choose what happens when the collections can't cover a driver:
+   Paste your Trading Paints collection IDs or URLs into **Career collections (Trading Paints IDs or URLs):**. Career collections work with both Online and Local. Under **Also give career drivers:**, **Helmets** and **Suits** are on the Random tab only.
+3. In **Step 2 • Where do random paints come from?**, choose **Online (recommended)** (public showroom, then your local pool) or **Local** (only your local pool).
+4. In **Step 3 • Showroom, collection pool and local pool**, choose the public showroom sources, manage the **Local random paints pool** and, with Online, the general **Collection pool**. When you list collections there, choose what happens when the collections can't cover a driver:
    - **Give a random paint (public showroom, then your local pool)**
    - **Reuse a collection paint**
    - **Keep their current paint**
 
-The Local RandomPool can be filled from manual Showroom imports, collections, or optional recycling of downloaded session car paints. More detail: [Random Tab](./docs/wiki/Random-Tab.md) and [Career Mode AI](./docs/wiki/Career-Mode-AI.md).
+The Local random paints pool can be filled from manual Showroom imports, collections, or optional recycling of downloaded session car paints. More detail: [Random Tab](./docs/wiki/Random-Tab.md) and [Career Mode AI](./docs/wiki/Career-Mode-AI.md).
 
 ## Team session quick guide
 

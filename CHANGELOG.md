@@ -7,11 +7,11 @@ All notable user-facing changes to Nishizumi Paints are documented here.
 ### Added
 
 - **Career Mode AI (iRacing Career races)** section on the Random tab, after Step 1, with one choice for career AI drivers: **Off – iRacing's default paints**, **Random paints only**, **My collections first, random paints for the rest** or **Only my collections**. With **Only my collections**, drivers the collections can't cover keep iRacing's default paint.
-- Career helmet and suit switches of their own. Before, career helmets and suits followed the AI boxes under **Random helmets** and **Random suits**.
+- **Also give career drivers:** with **Helmets** and **Suits**, switches of their own. Before, career helmets and suits followed the AI boxes under **Random helmets** and **Random suits**.
 - **Career Mode AI** box in Easy mode and a **Career Mode AI** page in the Quick Start, after the random paints page.
 - **Run Quick Start again…** in **General → Interface mode** and in the Easy mode box.
 - Session tab statuses **Collection**, **Kept · collection** and **Kept · random**, a colour legend under the driver list, **[Career AI]** after career AI names and **Career Mode** in the session summary.
-- **What's new in Nishizumi Paints <version>** window, shown once after an update (not on a fresh install), with **Full release notes**, **Open Career settings** and **OK**. **What's new** on the General tab opens it again.
+- **What's new in Nishizumi Paints <version>** window, shown once after an update (not on a fresh install), with **Open Career settings**, **Full release notes** and **OK**. **What's new** in **General → Actions** opens it again.
 - The update prompt shows the release's highlights under **What's new:** before you install.
 - **Clear old driver paints before fetching** on the General tab (it was only in Easy mode).
 - `NISHIZUMI_PAINTS_LOG_DIR` environment variable to put the log file in another folder.
