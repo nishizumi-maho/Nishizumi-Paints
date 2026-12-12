@@ -2,6 +2,22 @@
 
 All notable user-facing changes to Nishizumi Paints are documented here.
 
+## [7.5.0] - 2026-12-11
+
+### Added
+
+- **Career Mode AI paints.** The app recognises an iRacing Career Mode race (AI roster `Career Roster`) and gives each career AI driver their own fixed paints. Every **Driver fixed paints** action on the Session tab works on career AI drivers: **Assign link...** (Trading Paints showroom), **Assign current**, **Random**, **Restore previous** and **Forget**. A paint assigned to a career driver comes back in every later race of that career, written to the driver's current `car_<id>.tga`, `helmet_<id>.tga` and `suit_<id>.tga`.
+- **Assign file...** on the Session tab: use a `.tga` from disk as a driver's fixed car, helmet or suit paint. A spec map saved next to the paint as `car_spec_<name>.mip` or `<name>_spec.mip` is used with it.
+- **Career Mode AI** settings on the Random tab: **Random paints** turns random fallback paints for career AI drivers on or off, separately from ordinary AI races, and **Keep each driver's paint** keeps the first random paint a career driver gets for the rest of the career. Both are on by default.
+
+### Changed
+
+- Career AI paints are stored by driver name and car, not by UserID. Ordinary AI races use the same 9700+ UserIDs, so a career paint never shows up in an ordinary AI race, and a paint follows its driver if iRacing renumbers the career roster.
+
+### Checked
+
+- The Lamborghini Temerario GT3 added in the December 2026 iRacing update is recognised by the Trading Paints car catalog, and its showroom paints download with their spec maps.
+
 ## [7.4.0] - 2026-11-02
 
 First published as the pre-releases `v7.4.0-beta.1` and `v7.4.0-beta.2`; this is the final release, offered by the in-app updater.
